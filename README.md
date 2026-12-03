@@ -109,8 +109,8 @@ The importer copies departments, categories, statuses, users, feedback, and both
 | `DATABASE_URL` | PostgreSQL/Supabase connection string |
 | `PGSSL` | Set to `true` when the provider requires an explicit TLS connection |
 | `DB_POOL_SIZE` | PostgreSQL pool size (default `10`) |
-| `SESSION_SECRET` | Session signing key; required in production |
-| `TRUST_PROXY` | Set to `true` only behind a trusted reverse proxy |
+| `SESSION_SECRET` | Persistent session signing key; required in every environment |
+| `TRUST_PROXY` | Set to `true` behind a trusted reverse proxy; automatically enabled on Vercel |
 | `UPLOAD_DIR` | Private durable file-storage directory (default `private_uploads/`) |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE` | Gmail SMTP server settings |
 | `SMTP_USER`, `SMTP_PASS`, `MAIL_FROM` | SMTP account and sender; configure through environment variables |

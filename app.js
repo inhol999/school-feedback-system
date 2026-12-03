@@ -21,7 +21,7 @@ const staffRoutes = require('./routes/staff');
 const userRoutes = require('./routes/user');
 
 const app = express();
-if (process.env.TRUST_PROXY === 'true') {
+if (process.env.TRUST_PROXY === 'true' || process.env.VERCEL === '1') {
     app.set('trust proxy', 1);
 }
 
