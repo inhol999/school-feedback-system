@@ -8,6 +8,7 @@ const { requireAdmin, loginLockedFor, recordFailedLogin, clearFailedLogins } = r
 const { DEPT_ROLES, ASSIGNABLE_ROLES } = require('../lib/constants');
 const { roleLabel } = require('../lib/helpers');
 const { isValidEmailAddress, isCspcInstitutionalEmail } = require('../lib/emailValidation');
+const { appUrl } = require('../lib/appUrl');
 const { sendEmailVerification } = require('../lib/mailer');
 
 const PRIMARY_ADMIN_ID = 1;
@@ -188,6 +189,14 @@ router.post('/register', async (req, res) => {
     const verificationToken = crypto.randomBytes(32).toString('hex');
     const verificationTokenHash = crypto.createHash('sha256').update(verificationToken).digest('hex');
     const verificationExpiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
+    let verifyUrl;
+    try {
+        verifyUrl = appUrl(`/auth/verify?token=${verificationToken}`);
+    } catch (error) {
+        console.error('Could not build the account verification URL:', error.message);
+        return fail('Account registration is temporarily unavailable. Please try again later.', 503);
+    }
+
     try {
         await db.query(
             `INSERT INTO users
@@ -203,10 +212,22 @@ router.post('/register', async (req, res) => {
         throw error;
     }
 
-    const appBaseUrl = (process.env.APP_URL || `http://localhost:${process.env.PORT || 3000}`)
-        .replace(/\/+$/, '');
-    const verifyUrl = `${appBaseUrl}/auth/verify?token=${verificationToken}`;
-    await sendEmailVerification(email, fullName, verifyUrl);
+    const emailResult = await sendEmailVerification(email, fullName, verifyUrl);
+    if (!emailResult.sent) {
+        try {
+            await db.query(
+                `DELETE FROM users
+                 WHERE email = ? AND email_verification_token_hash = ? AND is_active = FALSE`,
+                [email, verificationTokenHash]
+            );
+        } catch (error) {
+            console.error('Could not remove account after verification email failure:', error.message);
+        }
+        return fail(
+            'We could not send the verification email, so your account was not created. Please try again later.',
+            503
+        );
+    }
 
     req.session.flash = {
         type: 'success',
