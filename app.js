@@ -1,7 +1,6 @@
 require('dotenv').config();
 
 const path = require('path');
-const crypto = require('crypto');
 const express = require('express');
 const session = require('express-session');
 const pgSession = require('connect-pg-simple')(session);
@@ -40,15 +39,8 @@ app.locals.initials = helpers.initials;
 app.locals.icon = icon;
 app.locals.DEPT_ROLES = DEPT_ROLES;
 
-if (process.env.NODE_ENV === 'production' &&
-    (!process.env.SESSION_SECRET || process.env.SESSION_SECRET.length < 32)) {
-    throw new Error('Production requires a SESSION_SECRET with at least 32 characters.');
-}
-
-if (!process.env.SESSION_SECRET) {
-    console.warn(
-        'Warning: set a random SESSION_SECRET before using this site outside local development.'
-    );
+if (!process.env.SESSION_SECRET || process.env.SESSION_SECRET.length < 32) {
+    throw new Error('SESSION_SECRET must be set to at least 32 characters in every environment.');
 }
 
 // Basic browser security headers
@@ -67,7 +59,7 @@ app.use(express.static(path.join(__dirname, 'public')));
 
 app.use(session({
     name: 'school_feedback.sid',
-    secret: process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex'),
+    secret: process.env.SESSION_SECRET,
     store: new pgSession({
         pool: db.pool,
         tableName: 'user_sessions',
@@ -102,7 +94,10 @@ app.use((req, res, next) => {
     next();
 });
 
-app.use(verifyCsrf);
+app.use((req, res, next) => {
+    if (req.is('multipart/form-data')) return next();
+    verifyCsrf(req, res, next);
+});
 
 app.use('/feedback', feedbackRoutes);
 app.use('/auth', authRoutes);

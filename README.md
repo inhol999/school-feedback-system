@@ -38,7 +38,7 @@ A responsive request and feedback portal built with Node.js, Express, EJS, and P
    SESSION_SECRET=<at-least-32-random-characters>
    ```
 
-   Supabase connection pooler or direct connection strings are supported. Keep SSL enabled for hosted databases. Generate a session secret with:
+   Set a persistent session secret in every environment; the application will not start without one, so form sessions remain valid across server restarts. Supabase connection pooler or direct connection strings are supported. Keep SSL enabled for hosted databases. Generate a session secret with:
 
    ```sh
    node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"

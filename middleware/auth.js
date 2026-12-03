@@ -55,7 +55,6 @@ async function refreshSessionUser(req, res, next) {
 
 function verifyCsrf(req, res, next) {
     if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return next();
-    if (req.is('multipart/form-data')) return next();
 
     const sent = Buffer.from(String((req.body && req.body._csrf) || ''));
     const expected = Buffer.from(String(req.session && req.session.csrfToken || ''));
