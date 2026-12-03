@@ -1,0 +1,80 @@
+<%- include('partials/head', { title: 'Verify your email', bodyClass: 'body--auth' }) %>
+<main id="main" class="auth">
+    <div class="auth__panel card">
+        <a class="brand" href="/"><%- include('partials/brand') %></a>
+        <h1>Verify your CSPC email</h1>
+        <p class="muted">Enter the six-digit code sent to your institutional email address. The code expires in five minutes.</p>
+
+        <%- include('partials/flash') %>
+        <% if (error) { %>
+            <div class="alert alert--error" role="alert"><%- icon('alert', 18) %><span><%= error %></span></div>
+        <% } %>
+        <% if (success) { %>
+            <div class="alert" role="status"><%- icon('check', 18) %><span><%= success %></span></div>
+        <% } %>
+
+        <form action="/auth/verify" method="POST" class="form">
+            <%- include('partials/csrf') %>
+            <div class="field">
+                <label for="verification-email">Email address being verified</label>
+                <input class="input" type="email" id="verification-email" name="email"
+                       maxlength="254" autocomplete="email" value="<%= email %>" required>
+            </div>
+            <div class="field">
+                <label for="verification-code">Six-digit verification code</label>
+                <input class="input" type="text" id="verification-code" name="code"
+                       inputmode="numeric" pattern="[0-9]{6}" minlength="6" maxlength="6"
+                       autocomplete="one-time-code" aria-describedby="verification-code-hint"
+                       required>
+                <p class="hint" id="verification-code-hint">Check your inbox, including the spam folder.</p>
+            </div>
+            <button type="submit" class="btn btn--primary btn--lg btn--block">Verify email</button>
+        </form>
+
+        <form action="/auth/verify/resend" method="POST" class="form">
+            <%- include('partials/csrf') %>
+            <input type="hidden" name="email" value="<%= email %>">
+            <button type="submit" class="btn btn--ghost btn--lg btn--block"
+                    id="resend-code-button"
+                    <%= !email || Number(cooldownSeconds) > 0 ? 'disabled' : '' %>>
+                Resend verification code
+            </button>
+            <p class="hint" aria-live="polite" id="resend-code-countdown"
+               data-seconds="<%= Number(cooldownSeconds) || 0 %>">
+                <% if (Number(cooldownSeconds) > 0) { %>
+                    You can request another code in <strong></strong>.
+                <% } else if (!email) { %>
+                    Enter your CSPC email above before requesting a code.
+                <% } else { %>
+                    You can request another code now.
+                <% } %>
+            </p>
+        </form>
+
+        <p class="muted small">Already verified? <a href="/auth/login">Log in</a></p>
+    </div>
+</main>
+<script>
+    const resendCountdown = document.getElementById('resend-code-countdown');
+    const resendButton = document.getElementById('resend-code-button');
+    const resendTimer = resendCountdown.querySelector('strong');
+    let resendSeconds = Number(resendCountdown.dataset.seconds);
+    if (resendSeconds > 0 && resendTimer) {
+        const renderResendCountdown = () => {
+            const minutes = Math.floor(resendSeconds / 60);
+            const seconds = resendSeconds % 60;
+            resendTimer.textContent = `${minutes}:${String(seconds).padStart(2, '0')}`;
+            if (resendSeconds > 0) resendSeconds -= 1;
+            if (resendSeconds === 0) {
+                resendButton.disabled = false;
+                resendCountdown.textContent = 'You can request another code now.';
+            }
+        };
+        renderResendCountdown();
+        const resendInterval = window.setInterval(() => {
+            renderResendCountdown();
+            if (resendSeconds === 0) window.clearInterval(resendInterval);
+        }, 1000);
+    }
+</script>
+<%- include('partials/foot') %>

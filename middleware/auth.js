@@ -33,13 +33,17 @@ async function refreshSessionUser(req, res, next) {
 
     try {
         const [accounts] = await db.query(
-            `SELECT id, full_name, email, role, department_id, is_active
+            `SELECT id, full_name, email, role, department_id, is_active, email_verified_at
              FROM users
              WHERE id = ?
              LIMIT 1`,
             [req.session.user.id]
         );
-        if (!accounts.length || !accounts[0].is_active) {
+        if (
+            !accounts.length ||
+            !accounts[0].is_active ||
+            (accounts[0].role === 'user' && !accounts[0].email_verified_at)
+        ) {
             return req.session.destroy(error => {
                 if (error) return next(error);
                 res.clearCookie('school_feedback.sid');
@@ -79,78 +83,11 @@ function ensureCsrfToken(req) {
     }
 }
 
-const MAX_ATTEMPTS = 5;
-const LOCK_MS = 15 * 60 * 1000;
-
-async function loginLockedFor(req, email) {
-    const [rows] = await db.query(
-        `SELECT MAX(locked_until) AS locked_until
-         FROM login_attempts
-         WHERE email = ? AND ip_address IN (?, '*')`,
-        [String(email || '').toLowerCase(), String(req.ip || 'unknown')]
-    );
-    const until = rows[0] && rows[0].locked_until
-        ? new Date(rows[0].locked_until).getTime()
-        : 0;
-    return until > Date.now() ? Math.ceil((until - Date.now()) / 60000) : 0;
-}
-
-async function recordFailedLogin(req, email) {
-    const normalizedEmail = String(email || '').toLowerCase();
-    const addresses = [String(req.ip || 'unknown'), '*'];
-
-    await db.withTransaction(async connection => {
-        await connection.query(
-            'SELECT pg_advisory_xact_lock(hashtext(?))',
-            [normalizedEmail]
-        );
-        for (const address of addresses) {
-            const [rows] = await connection.query(
-                `SELECT attempts, window_started_at
-                 FROM login_attempts
-                 WHERE email = ? AND ip_address = ?
-                 FOR UPDATE`,
-                [normalizedEmail, address]
-            );
-            const previous = rows[0];
-            const expired = !previous ||
-                Date.now() - new Date(previous.window_started_at).getTime() >= LOCK_MS;
-            const attempts = expired ? 1 : Number(previous.attempts) + 1;
-            const startedAt = expired ? new Date() : previous.window_started_at;
-            const lockedUntil = attempts >= MAX_ATTEMPTS
-                ? new Date(Date.now() + LOCK_MS)
-                : null;
-
-            await connection.query(
-                `INSERT INTO login_attempts
-                    (email, ip_address, attempts, window_started_at, locked_until)
-                 VALUES (?, ?, ?, ?, ?)
-                 ON CONFLICT (email, ip_address)
-                 DO UPDATE SET attempts = EXCLUDED.attempts,
-                               window_started_at = EXCLUDED.window_started_at,
-                               locked_until = EXCLUDED.locked_until`,
-                [normalizedEmail, address, attempts, startedAt, lockedUntil]
-            );
-        }
-    });
-}
-
-async function clearFailedLogins(req, email) {
-    await db.query(
-        `DELETE FROM login_attempts
-         WHERE email = ? AND ip_address IN (?, '*')`,
-        [String(email || '').toLowerCase(), String(req.ip || 'unknown')]
-    );
-}
-
 module.exports = {
     requireLogin,
     requireRole,
     requireAdmin,
     refreshSessionUser,
     ensureCsrfToken,
-    verifyCsrf,
-    loginLockedFor,
-    recordFailedLogin,
-    clearFailedLogins
+    verifyCsrf
 };

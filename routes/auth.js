@@ -4,15 +4,51 @@ const crypto = require('crypto');
 
 const router = express.Router();
 const db = require('../config/db');
-const { requireAdmin, loginLockedFor, recordFailedLogin, clearFailedLogins } = require('../middleware/auth');
+const { requireAdmin } = require('../middleware/auth');
 const { DEPT_ROLES, ASSIGNABLE_ROLES } = require('../lib/constants');
 const { roleLabel } = require('../lib/helpers');
 const { isValidEmailAddress, isCspcInstitutionalEmail } = require('../lib/emailValidation');
-const { appUrl } = require('../lib/appUrl');
-const { sendEmailVerification } = require('../lib/mailer');
+const {
+    EMAIL_CODE_MAX_ATTEMPTS,
+    EMAIL_CODE_RESEND_SECONDS,
+    EMAIL_CODE_TTL_MINUTES,
+    createEmailVerificationCode,
+    emailVerificationCodeMatches,
+    hashEmailVerificationCode
+} = require('../lib/authSecurity');
+const { authenticateCredentials, LOGIN_LOCKED_MESSAGE } = require('../lib/loginSecurity');
+const { sendEmailVerificationCode } = require('../lib/mailer');
 
 const PRIMARY_ADMIN_ID = 1;
 const CSPC_EMAIL_ERROR = 'Registration is restricted to official CSPC institutional email accounts (@my.cspc.edu.ph).';
+
+async function getVerificationCooldown(email) {
+    if (!email || !isValidEmailAddress(email)) return 0;
+    const [rows] = await db.query(
+        `SELECT GREATEST(
+                    0,
+                    CEIL(EXTRACT(EPOCH FROM (
+                       email_verification_sent_at + INTERVAL '${EMAIL_CODE_RESEND_SECONDS} seconds' -
+                        CURRENT_TIMESTAMP
+                    )))
+                )::INTEGER AS cooldown_seconds
+         FROM users
+         WHERE LOWER(email) = LOWER(?) AND role = 'user' AND is_active = FALSE
+         LIMIT 1`,
+        [email]
+    );
+    return Number(rows[0] && rows[0].cooldown_seconds) || 0;
+}
+
+function renderVerificationPage(res, { email = '', error = null, success = null, cooldownSeconds = 0 } = {}, status = 200) {
+    return res.status(status).render('verify-email', {
+        email,
+        error,
+        success,
+        cooldownSeconds: Math.max(0, Number(cooldownSeconds) || 0),
+        codeLength: 6
+    });
+}
 
 function isProtectedAdmin(account) {
     return Number(account.id) === PRIMARY_ADMIN_ID;
@@ -75,7 +111,12 @@ router.get('/login', (req, res) => {
         return res.redirect(req.session.user.role === 'user' ? '/user/dashboard' : '/staff/dashboard');
     }
 
-    res.render('login', { error: null, email: '' });
+    res.render('login', {
+        error: null,
+        email: '',
+        lockoutSeconds: 0,
+        verificationEmail: ''
+    });
 });
 
 // Process the login form
@@ -83,45 +124,35 @@ router.post('/login', async (req, res) => {
     const email = String((req.body && req.body.email) || '').trim().toLowerCase();
     const password = String((req.body && req.body.password) || '');
 
-    const fail = (status, error) =>
-        res.status(status).render('login', { error, email });
+    const fail = (status, error, lockoutSeconds = 0, verificationEmail = '') =>
+        res.status(status).render('login', {
+            error,
+            email,
+            lockoutSeconds,
+            verificationEmail
+        });
 
     if (!email || !password) {
         return fail(400, 'Enter your email and password.');
     }
 
-    const waitMinutes = await loginLockedFor(req, email);
-    if (waitMinutes > 0) {
+    const authentication = await authenticateCredentials(email, password);
+    if (authentication.status === 'locked') {
+        return fail(423, LOGIN_LOCKED_MESSAGE, authentication.remainingSeconds);
+    }
+    if (authentication.status === 'unverified') {
         return fail(
-            429,
-            `Too many failed attempts. Try again in ${waitMinutes} minute${waitMinutes === 1 ? '' : 's'}.`
+            403,
+            'Verify your CSPC email address before signing in.',
+            0,
+            email
         );
     }
-
-    const [results] = await db.query(
-        `SELECT id, full_name, email, password_hash, role, department_id, is_active,
-                email_verified_at
-         FROM users
-         WHERE email = ?
-         LIMIT 1`,
-        [email]
-    );
-
-    const account = results[0];
-    const passwordMatches = account && account.is_active
-        ? await bcrypt.compare(password, account.password_hash)
-        : false;
-
-    if (!passwordMatches) {
-        await recordFailedLogin(req, email);
-        if (account && account.role === 'user' && !account.is_active &&
-            account.email_verified_at == null) {
-            return fail(403, 'Verify your CSPC email address before signing in.');
-        }
+    if (authentication.status !== 'authenticated') {
         return fail(401, 'Invalid email or password.');
     }
 
-    await clearFailedLogins(req, email);
+    const account = authentication.account;
 
     // A fresh session after login prevents session fixation.
     req.session.regenerate((regenErr) => {
@@ -186,24 +217,23 @@ router.post('/register', async (req, res) => {
     }
 
     const passwordHash = await bcrypt.hash(password, 12);
-    const verificationToken = crypto.randomBytes(32).toString('hex');
-    const verificationTokenHash = crypto.createHash('sha256').update(verificationToken).digest('hex');
-    const verificationExpiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
-    let verifyUrl;
-    try {
-        verifyUrl = appUrl(`/auth/verify?token=${verificationToken}`);
-    } catch (error) {
-        console.error('Could not build the account verification URL:', error.message);
-        return fail('Account registration is temporarily unavailable. Please try again later.', 503);
-    }
+    const verificationCode = createEmailVerificationCode();
+    const verificationCodeHash = hashEmailVerificationCode(email, verificationCode);
 
     try {
         await db.query(
             `INSERT INTO users
                 (full_name, email, password_hash, role, is_active,
-                 email_verification_token_hash, email_verification_expires_at)
-             VALUES (?, ?, ?, 'user', FALSE, ?, ?)`,
-            [fullName, email, passwordHash, verificationTokenHash, verificationExpiresAt]
+                 email_verification_token_hash, email_verification_expires_at,
+                 email_verification_attempts, email_verification_sent_at)
+             VALUES (?, ?, ?, 'user', FALSE, ?,
+                     CURRENT_TIMESTAMP + INTERVAL '${EMAIL_CODE_TTL_MINUTES} minutes', 0, CURRENT_TIMESTAMP)`,
+            [
+                fullName,
+                email,
+                passwordHash,
+                verificationCodeHash
+            ]
         );
     } catch (error) {
         if (error.code === 'ER_DUP_ENTRY') {
@@ -212,71 +242,290 @@ router.post('/register', async (req, res) => {
         throw error;
     }
 
-    const emailResult = await sendEmailVerification(email, fullName, verifyUrl);
+    const emailResult = await sendEmailVerificationCode(email, fullName, verificationCode);
     if (!emailResult.sent) {
         try {
             await db.query(
                 `DELETE FROM users
                  WHERE email = ? AND email_verification_token_hash = ? AND is_active = FALSE`,
-                [email, verificationTokenHash]
+                [email, verificationCodeHash]
             );
         } catch (error) {
             console.error('Could not remove account after verification email failure:', error.message);
         }
         return fail(
-            'We could not send the verification email, so your account was not created. Please try again later.',
+            'We could not send the verification code, so your account was not created. Please try again later.',
             503
         );
     }
 
     req.session.flash = {
         type: 'success',
-        message: 'Account created. Check your CSPC email and verify it before signing in.'
+        message: `A six-digit verification code was sent to ${email}.`
     };
-    return res.redirect('/auth/login');
+    return res.redirect(`/auth/verify?email=${encodeURIComponent(email)}`);
 });
 
 router.get('/verify', async (req, res) => {
     const token = String(req.query.token || '').trim();
-    if (!/^[a-f0-9]{64}$/i.test(token)) {
-        return res.status(400).render('login', {
-            error: 'This verification link is invalid.',
-            email: ''
-        });
+    if (token) {
+        if (!/^[a-f0-9]{64}$/i.test(token)) {
+            return renderVerificationPage(res, {
+                error: 'This verification link is invalid.'
+            }, 400);
+        }
+
+        const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
+        const [result] = await db.query(
+            `UPDATE users
+             SET is_active = TRUE,
+                 email_verified_at = CURRENT_TIMESTAMP,
+                 email_verification_token_hash = NULL,
+                 email_verification_expires_at = NULL,
+                 email_verification_attempts = 0
+             WHERE role = 'user'
+               AND is_active = FALSE
+               AND email_verification_sent_at IS NULL
+               AND email_verification_token_hash = ?
+               AND email_verification_expires_at > CURRENT_TIMESTAMP`,
+            [tokenHash]
+        );
+
+        if (!result.affectedRows) {
+            return renderVerificationPage(res, {
+                error: 'This verification link is invalid or has expired.'
+            }, 400);
+        }
+
+        req.session.flash = {
+            type: 'success',
+            message: 'Your CSPC email has been verified. You can now sign in.'
+        };
+        return res.redirect('/auth/login');
     }
 
-    const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
-    const [accounts] = await db.query(
-        `SELECT id FROM users
-         WHERE role = 'user'
-           AND email_verification_token_hash = ?
-           AND email_verification_expires_at > CURRENT_TIMESTAMP
-         LIMIT 1`,
-        [tokenHash]
-    );
+    const email = String(req.query.email || '').trim().toLowerCase();
+    const cooldownSeconds = await getVerificationCooldown(email);
+    return renderVerificationPage(res, { email, cooldownSeconds });
+});
 
-    if (!accounts.length) {
-        return res.status(400).render('login', {
-            error: 'This verification link is invalid or has expired.',
-            email: ''
-        });
-    }
-
-    await db.query(
-        `UPDATE users
-         SET is_active = TRUE,
-             email_verified_at = CURRENT_TIMESTAMP,
-             email_verification_token_hash = NULL,
-             email_verification_expires_at = NULL
-         WHERE id = ?`,
-        [accounts[0].id]
-    );
-
-    req.session.flash = {
-        type: 'success',
-        message: 'Your CSPC email has been verified. You can now sign in.'
+router.post('/verify', async (req, res) => {
+    const email = String((req.body && req.body.email) || '').trim().toLowerCase();
+    const code = String((req.body && req.body.code) || '').trim();
+    const renderError = async (error, status = 400, cooldownSeconds = 0) => {
+        const cooldown = cooldownSeconds || await getVerificationCooldown(email);
+        return renderVerificationPage(res, { email, error, cooldownSeconds: cooldown }, status);
     };
-    return res.redirect('/auth/login');
+
+    if (!isValidEmailAddress(email) || !isCspcInstitutionalEmail(email)) {
+        return renderError(CSPC_EMAIL_ERROR, 400);
+    }
+    if (!/^\d{6}$/.test(code)) {
+        return renderError('Enter the six-digit verification code from your email.');
+    }
+
+    const verification = await db.withTransaction(async connection => {
+        await connection.query(
+            'SELECT pg_advisory_xact_lock(hashtext(?))',
+            [email]
+        );
+        const [accounts] = await connection.query(
+            `SELECT id, email_verification_token_hash, email_verification_attempts,
+                    email_verification_expires_at > clock_timestamp() AS code_unexpired,
+                    GREATEST(
+                        0,
+                        CEIL(EXTRACT(EPOCH FROM (
+                            email_verification_sent_at +
+                            INTERVAL '${EMAIL_CODE_RESEND_SECONDS} seconds' -
+                            clock_timestamp()
+                        )))
+                    )::INTEGER AS cooldown_seconds
+             FROM users
+             WHERE LOWER(email) = LOWER(?) AND role = 'user' AND is_active = FALSE
+             LIMIT 1
+             FOR UPDATE`,
+                [email]
+        );
+        const account = accounts[0];
+        if (!account) return { status: 'not_pending' };
+
+        const cooldownSeconds = Number(account.cooldown_seconds) || 0;
+        const attempts = Number(account.email_verification_attempts) || 0;
+        if (attempts >= EMAIL_CODE_MAX_ATTEMPTS) {
+            return { status: 'attempts_exhausted', cooldownSeconds };
+        }
+        if (!account.code_unexpired || !account.email_verification_token_hash) {
+            return { status: 'expired', cooldownSeconds };
+        }
+        if (!emailVerificationCodeMatches(
+            email,
+            code,
+            account.email_verification_token_hash
+        )) {
+            const nextAttempts = attempts + 1;
+            await connection.query(
+                `UPDATE users
+                 SET email_verification_attempts = ?,
+                     email_verification_token_hash = CASE WHEN ? >= ${EMAIL_CODE_MAX_ATTEMPTS} THEN NULL ELSE email_verification_token_hash END,
+                     email_verification_expires_at = CASE WHEN ? >= ${EMAIL_CODE_MAX_ATTEMPTS} THEN NULL ELSE email_verification_expires_at END
+                 WHERE id = ?`,
+                [
+                    nextAttempts,
+                    nextAttempts,
+                    nextAttempts,
+                    account.id
+                ]
+            );
+            return {
+                status: nextAttempts >= EMAIL_CODE_MAX_ATTEMPTS
+                    ? 'attempts_exhausted'
+                    : 'incorrect',
+                remainingAttempts: EMAIL_CODE_MAX_ATTEMPTS - nextAttempts,
+                cooldownSeconds
+            };
+        }
+
+        await connection.query(
+            `UPDATE users
+             SET is_active = TRUE,
+                 email_verified_at = CURRENT_TIMESTAMP,
+                 email_verification_token_hash = NULL,
+                 email_verification_expires_at = NULL,
+                 email_verification_attempts = 0,
+                 email_verification_sent_at = NULL
+             WHERE id = ?`,
+            [account.id]
+        );
+        await connection.query(
+            'DELETE FROM login_attempts WHERE email = ?',
+            [email]
+        );
+        return { status: 'verified' };
+    });
+
+    if (verification.status === 'verified') {
+        req.session.flash = {
+            type: 'success',
+            message: 'Your CSPC email has been verified. You can now sign in.'
+        };
+        return res.redirect('/auth/login');
+    }
+    if (verification.status === 'incorrect') {
+        return renderError(
+            `Incorrect verification code. ${verification.remainingAttempts} attempt${verification.remainingAttempts === 1 ? '' : 's'} remaining.`,
+            400,
+            verification.cooldownSeconds
+        );
+    }
+    if (verification.status === 'attempts_exhausted') {
+        return renderError(
+            'Too many incorrect codes. Request a new verification code to continue.',
+            429,
+            verification.cooldownSeconds
+        );
+    }
+    if (verification.status === 'expired') {
+        return renderError('This verification code has expired. Request a new code.', 400);
+    }
+    return renderError('No unverified account was found for this CSPC email address.', 404);
+});
+
+router.post('/verify/resend', async (req, res) => {
+    const email = String((req.body && req.body.email) || '').trim().toLowerCase();
+    const fail = async (message, status = 400, cooldownSeconds = 0) => {
+        const cooldown = cooldownSeconds || await getVerificationCooldown(email);
+        return renderVerificationPage(res, {
+            email,
+            error: message,
+            cooldownSeconds: cooldown
+        }, status);
+    };
+
+    if (!isValidEmailAddress(email) || !isCspcInstitutionalEmail(email)) {
+        return fail(CSPC_EMAIL_ERROR);
+    }
+
+    const code = createEmailVerificationCode();
+    const codeHash = hashEmailVerificationCode(email, code);
+    const resend = await db.withTransaction(async connection => {
+        await connection.query(
+            'SELECT pg_advisory_xact_lock(hashtext(?))',
+            [email]
+        );
+        const [accounts] = await connection.query(
+            `SELECT id, full_name, is_active,
+                    GREATEST(
+                        0,
+                        CEIL(EXTRACT(EPOCH FROM (
+                            email_verification_sent_at +
+                               INTERVAL '${EMAIL_CODE_RESEND_SECONDS} seconds' -
+                            clock_timestamp()
+                        )))
+                    )::INTEGER AS cooldown_seconds
+             FROM users
+             WHERE LOWER(email) = LOWER(?) AND role = 'user'
+             LIMIT 1
+             FOR UPDATE`,
+            [email]
+        );
+        const account = accounts[0];
+        if (!account || account.is_active) return { status: 'not_pending' };
+
+        const cooldownSeconds = Number(account.cooldown_seconds) || 0;
+        if (cooldownSeconds > 0) {
+            return { status: 'cooldown', cooldownSeconds };
+        }
+
+        await connection.query(
+            `UPDATE users
+             SET email_verification_token_hash = ?,
+                 email_verification_expires_at = clock_timestamp() + INTERVAL '${EMAIL_CODE_TTL_MINUTES} minutes',
+                 email_verification_attempts = 0,
+                 email_verification_sent_at = clock_timestamp()
+             WHERE id = ?`,
+            [codeHash, account.id]
+        );
+        return { status: 'sent', fullName: account.full_name };
+    });
+
+    if (resend.status === 'cooldown') {
+        return fail(
+            'Please wait before requesting another verification code.',
+            429,
+            resend.cooldownSeconds
+        );
+    }
+    if (resend.status === 'not_pending') {
+        return renderVerificationPage(res, {
+            email,
+            success: 'If an unverified account exists for this address, a new code has been sent.'
+        });
+    }
+
+    const emailResult = await sendEmailVerificationCode(email, resend.fullName, code);
+    if (!emailResult.sent) {
+        try {
+            await db.query(
+                `UPDATE users
+                 SET email_verification_token_hash = NULL,
+                     email_verification_expires_at = NULL,
+                     email_verification_attempts = 0,
+                     email_verification_sent_at = NULL
+                 WHERE LOWER(email) = LOWER(?) AND is_active = FALSE
+                   AND email_verification_token_hash = ?`,
+                [email, codeHash]
+            );
+        } catch (error) {
+            console.error('Could not clear undelivered verification code:', error.message);
+        }
+        return fail('We could not send the verification code. Please try again later.', 503);
+    }
+
+    return renderVerificationPage(res, {
+        email,
+        success: 'A new verification code has been sent to your email.',
+        cooldownSeconds: EMAIL_CODE_RESEND_SECONDS
+    });
 });
 
 // Log out (support both direct browser access and forms)
@@ -447,6 +696,22 @@ router.post('/create-staff', requireAdmin, async (req, res) => {
                 error: 'The primary System Administrator account cannot be deactivated.'
             }, 403);
         }
+        const [targetAccounts] = await db.query(
+            'SELECT role, email_verified_at FROM users WHERE id = ? LIMIT 1',
+            [Number(accountId)]
+        );
+        if (!targetAccounts.length) {
+            return renderStaffPage(res, { error: 'That account no longer exists.' }, 404);
+        }
+        if (
+            activeInput === '1' &&
+            targetAccounts[0].role === 'user' &&
+            !targetAccounts[0].email_verified_at
+        ) {
+            return renderStaffPage(res, {
+                error: 'An account cannot be activated before its email address is verified.'
+            }, 409);
+        }
         const [result] = await db.query(
             'UPDATE users SET is_active = ? WHERE id = ?',
             [activeInput === '1', Number(accountId)]
@@ -467,7 +732,8 @@ router.post('/create-staff', requireAdmin, async (req, res) => {
 
         const accountId = Number(accountIdInput);
         const [accounts] = await db.query(
-            'SELECT id, full_name, email, role, department_id FROM users WHERE id = ? LIMIT 1',
+            `SELECT id, full_name, email, role, department_id, email_verified_at
+             FROM users WHERE id = ? LIMIT 1`,
             [accountId]
         );
 
@@ -488,6 +754,22 @@ router.post('/create-staff', requireAdmin, async (req, res) => {
 
         if (form.error) {
             return showError(form.error);
+        }
+        if (
+            editAccount.role === 'user' &&
+            !editAccount.email_verified_at &&
+            form.role !== 'user'
+        ) {
+            return showError(
+                'An unverified account cannot be assigned a staff role.',
+                409
+            );
+        }
+        if (editAccount.role !== 'user' && form.role === 'user') {
+            return showError(
+                'Registered user accounts must be created through the email verification process.',
+                403
+            );
         }
 
         try {
@@ -547,6 +829,12 @@ router.post('/create-staff', requireAdmin, async (req, res) => {
 
     if (form.error) {
         return showError(form.error);
+    }
+    if (form.role === 'user') {
+        return showError(
+            'Registered user accounts must be created through the email verification process.',
+            403
+        );
     }
 
     const passwordHash = await bcrypt.hash(form.password, 12);

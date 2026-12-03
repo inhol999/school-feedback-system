@@ -8,6 +8,14 @@
 
         <% if (error) { %>
             <div class="alert alert--error" role="alert"><%- icon('alert', 18) %><span><%= error %></span></div>
+            <% if (Number(lockoutSeconds) > 0) { %>
+                <p class="hint" aria-live="polite">
+                    Time remaining: <strong id="login-lockout-countdown" data-seconds="<%= Number(lockoutSeconds) %>"></strong>
+                </p>
+            <% } %>
+            <% if (verificationEmail) { %>
+                <p class="hint"><a href="/auth/verify?email=<%= encodeURIComponent(verificationEmail) %>">Enter your email verification code</a></p>
+            <% } %>
         <% } %>
         <%- include('partials/flash') %>
 
@@ -30,5 +38,23 @@
         <p class="auth__back"><a href="/"><%- icon('back', 16) %> Back to home</a></p>
     </div>
 </main>
+
+<% if (Number(lockoutSeconds) > 0) { %>
+<script>
+    const lockoutCountdown = document.getElementById('login-lockout-countdown');
+    let remainingLockoutSeconds = Number(lockoutCountdown.dataset.seconds);
+    const renderLockoutCountdown = () => {
+        const minutes = Math.floor(remainingLockoutSeconds / 60);
+        const seconds = remainingLockoutSeconds % 60;
+        lockoutCountdown.textContent = `${minutes}:${String(seconds).padStart(2, '0')}`;
+        if (remainingLockoutSeconds > 0) remainingLockoutSeconds -= 1;
+    };
+    renderLockoutCountdown();
+    const lockoutInterval = window.setInterval(() => {
+        renderLockoutCountdown();
+        if (remainingLockoutSeconds === 0) window.clearInterval(lockoutInterval);
+    }, 1000);
+</script>
+<% } %>
 
 <%- include('partials/foot') %>

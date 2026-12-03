@@ -118,7 +118,7 @@ The importer copies departments, categories, statuses, users, feedback, and both
 
 ### Vercel and Supabase production settings
 
-The application uses its own `users` table, bcrypt password hashes, PostgreSQL-backed sessions, and verification tokens. It does **not** use Supabase Auth or its browser API, so Supabase Auth Site URL, redirect allowlists, `SUPABASE_URL`, anon keys, and service-role keys are not part of this login flow. Do not put database credentials or service-role keys in browser code.
+The application uses its own `users` table, bcrypt password hashes, PostgreSQL-backed sessions, and five-minute, six-digit email verification codes. Codes are HMAC-hashed with `SESSION_SECRET` before storage, expire after five minutes, and are limited to five guesses per issuance. It does **not** use Supabase Auth or its browser API, so Supabase Auth Site URL, redirect allowlists, `SUPABASE_URL`, anon keys, and service-role keys are not part of this login flow. Do not put database credentials or service-role keys in browser code.
 
 In Vercel, set these values for Production (and Preview if you test preview deployments):
 
@@ -127,6 +127,8 @@ In Vercel, set these values for Production (and Preview if you test preview depl
 - `SESSION_SECRET`: a persistent random secret of at least 32 characters. Keep the same value between deployments.
 - `APP_URL`: the canonical public HTTPS URL (for example, `https://studentfeedback-beige-phi.vercel.app`). Set the Preview value to the preview site's URL if preview verification links should return to that deployment. If unset, the app uses Vercel's deployment URL variables; it never uses localhost in production.
 - `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, and `MAIL_FROM`: configure Gmail delivery for account verification and notifications.
+
+Login failures are counted per account in PostgreSQL across devices; the tenth consecutive wrong password locks the account for ten minutes. Successful login clears the counter. The migration enables RLS on the users, login-attempt, and session tables without client policies; the server must connect as the database owner/privileged backend role, never from browser code.
 
 Run the PostgreSQL migrations against the same Supabase project referenced by `DATABASE_URL`. The server-side PostgreSQL role must be allowed to read and write the application tables; Supabase Auth redirect settings and RLS policies do not configure this custom Express authentication flow. No cross-origin browser API calls are used, so CORS configuration is not required.
 
