@@ -7,8 +7,11 @@ const db = require('../config/db');
 const { requireAdmin, loginLockedFor, recordFailedLogin, clearFailedLogins } = require('../middleware/auth');
 const { DEPT_ROLES, ASSIGNABLE_ROLES } = require('../lib/constants');
 const { roleLabel } = require('../lib/helpers');
+const { isValidEmailAddress, isCspcInstitutionalEmail } = require('../lib/emailValidation');
+const { sendEmailVerification } = require('../lib/mailer');
 
 const PRIMARY_ADMIN_ID = 1;
+const CSPC_EMAIL_ERROR = 'Registration is restricted to official CSPC institutional email accounts (@my.cspc.edu.ph).';
 
 function isProtectedAdmin(account) {
     return Number(account.id) === PRIMARY_ADMIN_ID;
@@ -68,7 +71,7 @@ function accountActionError(code, message) {
 // Display the login page
 router.get('/login', (req, res) => {
     if (req.session.user) {
-        return res.redirect('/staff/dashboard');
+        return res.redirect(req.session.user.role === 'user' ? '/user/dashboard' : '/staff/dashboard');
     }
 
     res.render('login', { error: null, email: '' });
@@ -86,7 +89,7 @@ router.post('/login', async (req, res) => {
         return fail(400, 'Enter your email and password.');
     }
 
-    const waitMinutes = loginLockedFor(req, email);
+    const waitMinutes = await loginLockedFor(req, email);
     if (waitMinutes > 0) {
         return fail(
             429,
@@ -95,7 +98,8 @@ router.post('/login', async (req, res) => {
     }
 
     const [results] = await db.query(
-        `SELECT id, full_name, email, password_hash, role, department_id
+        `SELECT id, full_name, email, password_hash, role, department_id, is_active,
+                email_verified_at
          FROM users
          WHERE email = ?
          LIMIT 1`,
@@ -103,16 +107,20 @@ router.post('/login', async (req, res) => {
     );
 
     const account = results[0];
-    const passwordMatches = account
+    const passwordMatches = account && account.is_active
         ? await bcrypt.compare(password, account.password_hash)
         : false;
 
     if (!passwordMatches) {
-        recordFailedLogin(req, email);
+        await recordFailedLogin(req, email);
+        if (account && account.role === 'user' && !account.is_active &&
+            account.email_verified_at == null) {
+            return fail(403, 'Verify your CSPC email address before signing in.');
+        }
         return fail(401, 'Invalid email or password.');
     }
 
-    clearFailedLogins(req, email);
+    await clearFailedLogins(req, email);
 
     // A fresh session after login prevents session fixation.
     req.session.regenerate((regenErr) => {
@@ -136,9 +144,118 @@ router.post('/login', async (req, res) => {
                 return fail(500, 'Could not start your session. Please try again.');
             }
 
-            res.redirect('/staff/dashboard');
+            res.redirect(account.role === 'user' ? '/user/dashboard' : '/staff/dashboard');
         });
     });
+});
+
+router.get('/register', (req, res) => {
+    if (req.session.user) {
+        return res.redirect(req.session.user.role === 'user' ? '/user/dashboard' : '/staff/dashboard');
+    }
+    res.render('register', { error: null, values: {} });
+});
+
+router.post('/register', async (req, res) => {
+    const fullName = String((req.body && req.body.full_name) || '').trim();
+    const email = String((req.body && req.body.email) || '').trim().toLowerCase();
+    const password = String((req.body && req.body.password) || '');
+    const confirmPassword = String((req.body && req.body.confirm_password) || '');
+    const values = { full_name: fullName, email };
+    const fail = (error, status = 400) =>
+        res.status(status).render('register', { error, values });
+
+    if (!fullName || !email || !password || !confirmPassword) {
+        return fail('Complete all required fields.');
+    }
+    if (fullName.length > 150 || email.length > 254) {
+        return fail('Name or email is too long.');
+    }
+    if (!isValidEmailAddress(email)) {
+        return fail('Enter a valid email address.');
+    }
+    if (!isCspcInstitutionalEmail(email)) {
+        return fail(CSPC_EMAIL_ERROR, 403);
+    }
+    if (password.length < 12 || Buffer.byteLength(password, 'utf8') > 72) {
+        return fail('Password must be at least 12 characters and no more than 72 bytes.');
+    }
+    if (password !== confirmPassword) {
+        return fail('Password and confirmation do not match.');
+    }
+
+    const passwordHash = await bcrypt.hash(password, 12);
+    const verificationToken = crypto.randomBytes(32).toString('hex');
+    const verificationTokenHash = crypto.createHash('sha256').update(verificationToken).digest('hex');
+    const verificationExpiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
+    try {
+        await db.query(
+            `INSERT INTO users
+                (full_name, email, password_hash, role, is_active,
+                 email_verification_token_hash, email_verification_expires_at)
+             VALUES (?, ?, ?, 'user', FALSE, ?, ?)`,
+            [fullName, email, passwordHash, verificationTokenHash, verificationExpiresAt]
+        );
+    } catch (error) {
+        if (error.code === 'ER_DUP_ENTRY') {
+            return fail('An account with that email address already exists.', 409);
+        }
+        throw error;
+    }
+
+    const appBaseUrl = (process.env.APP_URL || `http://localhost:${process.env.PORT || 3000}`)
+        .replace(/\/+$/, '');
+    const verifyUrl = `${appBaseUrl}/auth/verify?token=${verificationToken}`;
+    await sendEmailVerification(email, fullName, verifyUrl);
+
+    req.session.flash = {
+        type: 'success',
+        message: 'Account created. Check your CSPC email and verify it before signing in.'
+    };
+    return res.redirect('/auth/login');
+});
+
+router.get('/verify', async (req, res) => {
+    const token = String(req.query.token || '').trim();
+    if (!/^[a-f0-9]{64}$/i.test(token)) {
+        return res.status(400).render('login', {
+            error: 'This verification link is invalid.',
+            email: ''
+        });
+    }
+
+    const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
+    const [accounts] = await db.query(
+        `SELECT id FROM users
+         WHERE role = 'user'
+           AND email_verification_token_hash = ?
+           AND email_verification_expires_at > CURRENT_TIMESTAMP
+         LIMIT 1`,
+        [tokenHash]
+    );
+
+    if (!accounts.length) {
+        return res.status(400).render('login', {
+            error: 'This verification link is invalid or has expired.',
+            email: ''
+        });
+    }
+
+    await db.query(
+        `UPDATE users
+         SET is_active = TRUE,
+             email_verified_at = CURRENT_TIMESTAMP,
+             email_verification_token_hash = NULL,
+             email_verification_expires_at = NULL
+         WHERE id = ?`,
+        [accounts[0].id]
+    );
+
+    req.session.flash = {
+        type: 'success',
+        message: 'Your CSPC email has been verified. You can now sign in.'
+    };
+    return res.redirect('/auth/login');
 });
 
 // Log out (support both direct browser access and forms)
@@ -148,7 +265,7 @@ router.get('/logout', (req, res) => {
             console.error(err);
         }
 
-        res.clearCookie('connect.sid');
+        res.clearCookie('school_feedback.sid');
         res.redirect('/auth/login');
     });
 });
@@ -159,7 +276,7 @@ router.post('/logout', (req, res) => {
             console.error(err);
         }
 
-        res.clearCookie('connect.sid');
+        res.clearCookie('school_feedback.sid');
         res.redirect('/auth/login');
     });
 });
@@ -174,7 +291,7 @@ async function renderStaffPage(
     const [[departments], [staff]] = await Promise.all([
         db.query('SELECT id, department_name FROM departments ORDER BY department_name ASC'),
         db.query(
-            `SELECT u.id, u.full_name, u.email, u.role, u.created_at, d.department_name
+            `SELECT u.id, u.full_name, u.email, u.role, u.is_active, u.created_at, d.department_name
              FROM users u
              LEFT JOIN departments d ON u.department_id = d.id
              ORDER BY u.created_at DESC, u.id DESC`
@@ -291,6 +408,34 @@ router.post('/create-staff', requireAdmin, async (req, res) => {
         }
 
         return renderStaffPage(res, { success: 'Account deleted.' });
+    }
+
+    if (action === 'status') {
+        const accountId = String(body.account_id || '');
+        const activeInput = String(body.is_active || '');
+        if (!/^\d+$/.test(accountId) || Number(accountId) < 1 || !['0', '1'].includes(activeInput)) {
+            return renderStaffPage(res, { error: 'Select a valid account status.' }, 400);
+        }
+        if (Number(accountId) === Number(req.session.user.id)) {
+            return renderStaffPage(res, {
+                error: 'You cannot deactivate the account you are currently signed in with.'
+            }, 403);
+        }
+        if (Number(accountId) === PRIMARY_ADMIN_ID && activeInput === '0') {
+            return renderStaffPage(res, {
+                error: 'The primary System Administrator account cannot be deactivated.'
+            }, 403);
+        }
+        const [result] = await db.query(
+            'UPDATE users SET is_active = ? WHERE id = ?',
+            [activeInput === '1', Number(accountId)]
+        );
+        if (!result.affectedRows) {
+            return renderStaffPage(res, { error: 'That account no longer exists.' }, 404);
+        }
+        return renderStaffPage(res, {
+            success: activeInput === '1' ? 'Account activated.' : 'Account deactivated.'
+        });
     }
 
     if (action === 'edit') {

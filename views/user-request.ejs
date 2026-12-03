@@ -1,0 +1,53 @@
+<%- include('partials/head', { title: request.subject }) %>
+<%- include('partials/public-nav') %>
+<main id="main" class="container container--narrow page">
+    <a class="back-link" href="/user/dashboard"><%- icon('back', 16) %>My dashboard</a>
+    <div class="page-head page-head--row">
+        <div>
+            <h1><%= request.subject %></h1>
+            <p class="muted">Tracking <%= formatRef(request.reference_code) %></p>
+        </div>
+        <%- include('partials/status-badge', { badgeStatus: request.status_name }) %>
+    </div>
+    <section class="card">
+        <h2>Request details</h2>
+        <dl class="facts">
+            <div><dt>Type</dt><dd><%= request.feedback_type %></dd></div>
+            <div><dt>Category</dt><dd><%= request.category_name %></dd></div>
+            <div><dt>Submitted</dt><dd><%= fmtDate(request.created_at) %></dd></div>
+        </dl>
+        <p class="prose"><%= request.description %></p>
+    </section>
+    <section class="card">
+        <h2>Supporting files</h2>
+        <% if (!attachments.length) { %><p class="muted">No supporting files were added.</p><% } else { %>
+            <ul class="attachment-list">
+                <% attachments.forEach(file => { %>
+                    <li>
+                        <a href="/user/attachments/<%= file.id %>"><%= file.original_name %></a>
+                        <span class="muted"><%= (Number(file.file_size) / 1024).toFixed(0) %> KB</span>
+                    </li>
+                <% }) %>
+            </ul>
+        <% } %>
+    </section>
+    <section class="card">
+        <h2>Visible updates</h2>
+        <% if (!updates.length) { %><p class="muted">No status updates have been posted yet.</p><% } else { %>
+            <ol class="timeline">
+                <% updates.forEach(item => { %>
+                    <li class="timeline__item">
+                        <span class="timeline__dot timeline__dot--<%= statusClass(item.new_status) %>"></span>
+                        <div>
+                            <p class="timeline__title"><%= item.old_status ? `${item.old_status} → ${item.new_status}` : `Submitted as ${item.new_status}` %></p>
+                            <p class="timeline__meta"><%= fmtDate(item.changed_at) %></p>
+                            <% if (item.remarks) { %><p class="timeline__note"><%= item.remarks %></p><% } %>
+                        </div>
+                    </li>
+                <% }) %>
+            </ol>
+        <% } %>
+    </section>
+</main>
+<%- include('partials/public-footer') %>
+<%- include('partials/foot') %>

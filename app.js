@@ -4,18 +4,27 @@ const path = require('path');
 const crypto = require('crypto');
 const express = require('express');
 const session = require('express-session');
+const pgSession = require('connect-pg-simple')(session);
 
 const db = require('./config/db');
 const helpers = require('./lib/helpers');
 const { icon } = require('./lib/icons');
 const { DEPT_ROLES } = require('./lib/constants');
-const { verifyCsrf } = require('./middleware/auth');
+const {
+    ensureCsrfToken,
+    refreshSessionUser,
+    verifyCsrf
+} = require('./middleware/auth');
 
 const feedbackRoutes = require('./routes/feedback');
 const authRoutes = require('./routes/auth');
 const staffRoutes = require('./routes/staff');
+const userRoutes = require('./routes/user');
 
 const app = express();
+if (process.env.TRUST_PROXY === 'true') {
+    app.set('trust proxy', 1);
+}
 
 app.disable('x-powered-by');
 app.set('view engine', 'ejs');
@@ -31,12 +40,14 @@ app.locals.initials = helpers.initials;
 app.locals.icon = icon;
 app.locals.DEPT_ROLES = DEPT_ROLES;
 
-if (
-    !process.env.SESSION_SECRET ||
-    process.env.SESSION_SECRET === 'replace_this_with_a_long_random_secret'
-) {
+if (process.env.NODE_ENV === 'production' &&
+    (!process.env.SESSION_SECRET || process.env.SESSION_SECRET.length < 32)) {
+    throw new Error('Production requires a SESSION_SECRET with at least 32 characters.');
+}
+
+if (!process.env.SESSION_SECRET) {
     console.warn(
-        'Warning: set a long random SESSION_SECRET in your .env file before using this site for real.'
+        'Warning: set a random SESSION_SECRET before using this site outside local development.'
     );
 }
 
@@ -45,26 +56,40 @@ app.use((req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('X-Frame-Options', 'DENY');
     res.setHeader('Referrer-Policy', 'same-origin');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    if (process.env.NODE_ENV === 'production') {
+        res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+    }
     next();
 });
 
+app.use(express.static(path.join(__dirname, 'public')));
+
 app.use(session({
+    name: 'school_feedback.sid',
     secret: process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex'),
+    store: new pgSession({
+        pool: db.pool,
+        tableName: 'user_sessions',
+        createTableIfMissing: true
+    }),
     resave: false,
     saveUninitialized: false,
     cookie: {
         httpOnly: true,
         sameSite: 'lax',
+        secure: process.env.NODE_ENV === 'production',
         maxAge: 1000 * 60 * 60 * 2
     }
 }));
 
-app.use(express.urlencoded({ extended: true }));
-app.use(express.json());
-app.use(express.static(path.join(__dirname, 'public')));
+app.use(express.urlencoded({ extended: true, limit: '1mb' }));
+app.use(express.json({ limit: '1mb' }));
+app.use(refreshSessionUser);
 
 // Values every page needs: who is logged in, one-time messages, form token
 app.use((req, res, next) => {
+    ensureCsrfToken(req);
     res.locals.user = req.session.user || null;
     res.locals.csrfToken = req.session.csrfToken || '';
     res.locals.currentUrl = req.originalUrl;
@@ -82,6 +107,7 @@ app.use(verifyCsrf);
 app.use('/feedback', feedbackRoutes);
 app.use('/auth', authRoutes);
 app.use('/staff', staffRoutes);
+app.use('/user', userRoutes);
 
 app.get('/', async (req, res) => {
     let stats = null;
@@ -126,6 +152,27 @@ app.use((err, req, res, next) => {
 
     if (res.headersSent) {
         return next(err);
+    }
+
+    if (err.type === 'entity.too.large') {
+        return res.status(413).render('error', {
+            code: 413,
+            title: 'Request too large',
+            message: 'The submitted form or upload exceeds the allowed size.'
+        });
+    }
+
+    if (
+        err.code === 'LIMIT_FILE_SIZE' ||
+        err.code === 'LIMIT_FILE_COUNT' ||
+        err.code === 'LIMIT_UNEXPECTED_FILE' ||
+        err.code === 'INVALID_FILE_TYPE'
+    ) {
+        return res.status(400).render('error', {
+            code: 400,
+            title: 'Invalid attachment',
+            message: 'Attachments must use an allowed type and stay within the upload limits.'
+        });
     }
 
     res.status(500).render('error', {

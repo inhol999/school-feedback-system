@@ -3,7 +3,7 @@
 
 <main id="main" class="container container--narrow page">
     <div class="page-head">
-        <h1>Submit feedback</h1>
+        <h1>Submit feedback Anonymously</h1>
         <p class="lede lede--sm">Tell us what happened or what you would like to see. The more specific you are, the easier it is to act on.</p>
     </div>
 
@@ -11,28 +11,24 @@
         <div class="alert alert--error" role="alert"><%- icon('alert', 18) %><span><%= error %></span></div>
     <% } %>
 
-    <form class="card form" action="/feedback/submit" method="POST" data-validate>
-        <%- include('partials/csrf') %>
+    <form class="card form" action="/feedback/submit" method="POST" enctype="multipart/form-data" data-validate>
         <%- include('partials/csrf') %>
 
-        <label class="switch" for="is_anonymous">
-            <input type="checkbox" id="is_anonymous" name="is_anonymous" value="1" <%= values.is_anonymous ? 'checked' : '' %>>
-            <span class="switch__text">
-                <strong>Send anonymously</strong>
-                <small>Your name and email are not saved. You still get a reference code.</small>
-            </span>
-        </label>
-
+        <% if (!registeredUser) { %>
         <div class="field-row" id="identity">
             <div class="field">
-                <label for="submitter_name">Your name <span class="optional">(optional)</span></label>
-                <input class="input" type="text" id="submitter_name" name="submitter_name" maxlength="150" autocomplete="name" value="<%= values.submitter_name %>">
-            </div>
-            <div class="field">
-                <label for="submitter_email">Your email <span class="optional">(optional)</span></label>
-                <input class="input" type="email" id="submitter_email" name="submitter_email" maxlength="150" autocomplete="email" value="<%= values.submitter_email %>">
+                <label for="submitter_email">Email for confirmation and tracking</label>
+                <input class="input" type="email" id="submitter_email" name="submitter_email"
+                       maxlength="254" autocomplete="email" value="<%= values.submitter_email %>" required>
+                <p class="hint">Used for confirmation and tracking information; not displayed to feedback staff.</p>
             </div>
         </div>
+        <% } else if (!values.is_anonymous) { %>
+            <div class="alert" role="status" id="submission-account-notice">
+                Submitting as <strong><%= registeredUser.full_name %></strong>
+                (<%= registeredUser.email %>). Request updates will be emailed to this address.
+            </div>
+        <% } %>
 
         <div class="field">
             <label for="feedback_type">Submission type</label>
@@ -63,6 +59,13 @@
             <label for="description">Details</label>
             <textarea class="input" id="description" name="description" rows="7" maxlength="<%= limits.description %>" required data-count="description-count"><%= values.description %></textarea>
             <p class="hint"><span id="description-count">0</span> / <%= limits.description %></p>
+        </div>
+
+        <div class="field">
+            <label for="attachments">Supporting images or documents <span class="optional">(optional, up to 5 files; 8 MB each)</span></label>
+            <input class="input" type="file" id="attachments" name="attachments" multiple
+                   accept=".pdf,.png,.jpg,.jpeg,.webp,.txt,.docx">
+            <p class="hint">Accepted: PDF, PNG, JPEG, WebP, TXT and DOCX.</p>
         </div>
 
         <div class="actions">

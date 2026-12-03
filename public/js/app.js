@@ -28,7 +28,7 @@
         update();
     });
 
-    // Copy the reference code
+    // Copy the tracking number
     document.querySelectorAll('[data-copy]').forEach(function (button) {
         button.addEventListener('click', function () {
             var text = button.getAttribute('data-copy');

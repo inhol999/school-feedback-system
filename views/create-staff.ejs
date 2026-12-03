@@ -2,8 +2,8 @@
 <%- include('partials/staff-open') %>
 
 <div class="page-head">
-    <h1>Staff Accounts</h1>
-    <p class="muted">Manage staff access and create accounts for your school.</p>
+    <h1>Accounts</h1>
+    <p class="muted">Create, update, activate, deactivate, or remove registered user and staff accounts.</p>
 </div>
 
 <% if (error) { %>
@@ -18,7 +18,7 @@
         <header class="card__head staff-accounts__card-head">
             <div>
                 <h2>Current Accounts</h2>
-                <p class="staff-accounts__note">Account status is not stored in the current database.</p>
+                <p class="staff-accounts__note">Inactive accounts cannot sign in.</p>
             </div>
             <span class="staff-accounts__count"><%= staff.length %> <%= staff.length === 1 ? 'account' : 'accounts' %></span>
         </header>
@@ -52,19 +52,31 @@
                             <td class="nowrap"><%= fmtDate(person.created_at, false) %></td>
                             <td>
                                 <span class="staff-accounts__badge <%= protectedAccount ? 'staff-accounts__badge--protected' : 'staff-accounts__badge--unknown' %>">
-                                    <%= protectedAccount ? 'Protected' : 'Not tracked' %>
+                                    <%= protectedAccount ? 'Protected' : (person.is_active ? 'Active' : 'Inactive') %>
                                 </span>
                             </td>
                             <td>
                                 <div class="staff-accounts__actions">
                                     <% if (protectedAccount) { %>
                                         <button class="btn btn--sm staff-accounts__action" type="button" disabled aria-label="Edit protected account"><%- icon('edit', 15) %>Edit</button>
-                                        <button class="btn btn--sm staff-accounts__action staff-accounts__action--status" type="button" disabled>Status unavailable</button>
+                                        <button class="btn btn--sm staff-accounts__action staff-accounts__action--status" type="button" disabled>Protected</button>
                                         <button class="btn btn--sm staff-accounts__action staff-accounts__action--delete" type="button" disabled><%- icon('trash', 15) %>Delete</button>
                                         <span class="staff-accounts__protection">Primary System Administrator protected</span>
                                     <% } else { %>
                                         <a class="btn btn--sm staff-accounts__action staff-accounts__action--edit" href="/auth/create-staff?edit=<%= person.id %>"><%- icon('edit', 15) %>Edit</a>
-                                        <button class="btn btn--sm staff-accounts__action staff-accounts__action--status" type="button" disabled title="The database does not store account status">Status unavailable</button>
+                                        <% if (!signedInAccount) { %>
+                                            <form action="/auth/create-staff" method="POST">
+                                                <%- include('partials/csrf') %>
+                                                <input type="hidden" name="account_action" value="status">
+                                                <input type="hidden" name="account_id" value="<%= person.id %>">
+                                                <input type="hidden" name="is_active" value="<%= person.is_active ? '0' : '1' %>">
+                                                <button class="btn btn--sm staff-accounts__action staff-accounts__action--status" type="submit" data-confirm="<%= person.is_active ? 'Deactivate this account?' : 'Activate this account?' %>">
+                                                    <%= person.is_active ? 'Deactivate' : 'Activate' %>
+                                                </button>
+                                            </form>
+                                        <% } else { %>
+                                            <span class="staff-accounts__protection">You cannot change your own account status.</span>
+                                        <% } %>
                                         <% if (signedInAccount) { %>
                                             <button class="btn btn--sm staff-accounts__action staff-accounts__action--delete" type="button" disabled aria-label="Cannot delete your own account"><%- icon('trash', 15) %>Delete</button>
                                             <span class="staff-accounts__protection">You cannot delete the account you are signed in with</span>

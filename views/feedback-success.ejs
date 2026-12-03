@@ -5,16 +5,25 @@
     <div class="page-head">
         <span class="success-mark" aria-hidden="true"><%- icon('check', 28) %></span>
         <h1>Thank you. Your feedback is in.</h1>
-        <p class="lede lede--sm">Save the code below. It is the only way to check on this submission later.</p>
+        <% if (user && user.role === 'user') { %>
+            <p class="lede lede--sm">Your request is saved to your dashboard. Use the tracking number below to track it.</p>
+        <% } else { %>
+            <p class="lede lede--sm">Keep the tracking or anonymous reference number below. You can use either to check your request status.</p>
+        <% } %>
     </div>
+    <% if (emailNotice) { %>
+        <div class="alert alert--error" role="alert">
+            <%- icon('alert', 18) %><span><%= emailNotice %> Keep the tracking number below.</span>
+        </div>
+    <% } %>
 
-    <figure class="ticket ticket--big" aria-label="Your reference code">
+    <figure class="ticket ticket--big" aria-label="Your tracking number">
         <div class="ticket__main">
-            <span class="ticket__label">Your reference code</span>
-            <span class="ticket__code" id="ref-code"><%= formatRef(reference_code) %></span>
+            <span class="ticket__label">Your tracking number</span>
+            <span class="ticket__code" id="tracking-code"><%= formatRef(tracking_code) %></span>
             <div class="actions actions--left">
-                <button type="button" class="btn btn--primary" data-copy="<%= reference_code %>">
-                    <%- icon('copy', 16) %><span data-copy-label>Copy code</span>
+                <button type="button" class="btn btn--primary" data-copy="<%= tracking_code %>">
+                    <%- icon('copy', 16) %><span data-copy-label>Copy tracking number</span>
                 </button>
                 <button type="button" class="btn btn--ghost" data-print><%- icon('print', 16) %>Print</button>
             </div>
@@ -22,8 +31,15 @@
         <div class="ticket__stub" aria-hidden="true"><span>Keep me</span></div>
     </figure>
 
+    <% if (anonymous_reference_code) { %>
+        <p class="muted">Anonymous reference number: <strong><%= formatRef(anonymous_reference_code) %></strong></p>
+    <% } %>
+
     <div class="actions">
-        <a class="btn btn--primary" href="/feedback/track?code=<%= reference_code %>">Track this submission</a>
+        <a class="btn btn--primary" href="/feedback/track?code=<%= tracking_code %>">Track this submission</a>
+        <% if (user && user.role === 'user') { %>
+            <a class="btn btn--ghost" href="/user/dashboard">Go to my dashboard</a>
+        <% } %>
         <a class="btn btn--ghost" href="/feedback/submit">Submit another</a>
         <a class="btn btn--ghost" href="/">Back to home</a>
     </div>

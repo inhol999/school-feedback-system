@@ -2183,6 +2183,78 @@ select.input {
     }
 }
 
+/* ---------- Registered user panel ---------- */
+
+.nav-logout {
+    display: inline-flex;
+    margin: 0;
+}
+
+.notification-list,
+.attachment-list {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+}
+
+.notification-list {
+    display: grid;
+    gap: 12px;
+}
+
+.notification-list > li,
+.attachment-list > li {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 16px;
+    padding: 14px 0;
+    border-bottom: 1px solid var(--line);
+}
+
+.notification-list > li:last-child,
+.attachment-list > li:last-child {
+    border-bottom: 0;
+}
+
+.notification-list p {
+    margin: 4px 0;
+}
+
+.notification-list form {
+    flex: none;
+    margin: 0;
+}
+
+.user-dashboard > .hint {
+    margin-top: 12px;
+}
+
+.attachment-list li {
+    justify-content: flex-start;
+}
+
+.attachment-list li a {
+    overflow-wrap: anywhere;
+}
+
+@media (max-width: 600px) {
+    .nav-logout,
+    .nav-logout .btn {
+        width: 100%;
+    }
+
+    .notification-list > li {
+        align-items: flex-start;
+        flex-direction: column;
+    }
+
+    .user-dashboard .page-head .actions {
+        width: 100%;
+        margin-top: 8px;
+    }
+}
+
 /* ---------- Faculty profile ---------- */
 
 .profile-page {

@@ -6,7 +6,7 @@
 <div class="page-head page-head--row">
     <div>
         <h1><%= feedback.subject %></h1>
-        <p class="muted">Reference <%= formatRef(feedback.reference_code) %></p>
+        <p class="muted">Tracking number <%= formatRef(feedback.reference_code) %></p>
     </div>
     <%- include('partials/status-badge', { badgeStatus: feedback.status_name }) %>
 </div>
@@ -18,6 +18,22 @@
         <section class="card">
             <h2>What was submitted</h2>
             <p class="prose"><%= feedback.description %></p>
+        </section>
+
+        <section class="card">
+            <h2>Supporting files</h2>
+            <% if (!attachments.length) { %>
+                <p class="muted">No supporting files were attached.</p>
+            <% } else { %>
+                <ul class="attachment-list">
+                    <% attachments.forEach(file => { %>
+                        <li>
+                            <a href="/feedback/attachments/<%= file.id %>"><%= file.original_name %></a>
+                            <span class="muted"><%= (Number(file.file_size) / 1024).toFixed(0) %> KB</span>
+                        </li>
+                    <% }) %>
+                </ul>
+            <% } %>
         </section>
 
         <section class="card">

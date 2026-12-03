@@ -32,6 +32,10 @@ function scopeFor(user) {
 }
 
 router.get('/dashboard', requireLogin, async (req, res) => {
+    if (req.session.user.role === 'user') {
+        return res.redirect('/user/dashboard');
+    }
+
     const [accounts] = await db.query(
         `SELECT u.id, u.full_name, u.email, u.role, u.department_id, d.department_name
          FROM users u

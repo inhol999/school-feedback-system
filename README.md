@@ -1,237 +1,140 @@
-﻿# School Feedback and Suggestion System
+# School Feedback and Suggestion System
 
-A web-based platform for students, teachers, and school staff to submit feedback, concerns, and suggestions in one place. Submitters can send messages anonymously or with their names, while authorized staff review, assign, and resolve each case using a unique reference code.
-
-This project was developed as a midterm campus system application using Node.js, Express, EJS, and MySQL.
-
-## Project Description
-
-Schools often collect feedback through informal channels, which makes it hard to track issues and communicate updates back to the people who raised them. This system centralizes submissions and gives each report a reference code so it can be followed from submission to resolution.
-
-Target users:
-- Students and teachers
-- Administrative staff
-- Department heads
-- Guidance and IT staff
-- Institutional management
-
-## Team Members
-
-| Name | Primary Responsibility |
-|---|---|
-| Santor Jomare M. | Backend, routes, and business logic |
-| Laurza, Eddbert R. | Frontend pages, forms, and UI |
-| Imperial, Benedic | Database setup, authentication, and testing |
-
-Team name: ReneeGan  
-Course/Section: BSIT - 3E
-
-## Tech Stack
-
-- Node.js
-- Express.js
-- EJS templates
-- MySQL (XAMPP / phpMyAdmin)
-- express-session
-- bcrypt
+A responsive request and feedback portal built with Node.js, Express, EJS, and PostgreSQL. Registered users can submit requests, attach evidence, and track updates. School staff and administrators retain their department assignment, review, and reporting workflows.
 
 ## Features
 
-- Feedback and suggestion submission with optional anonymity
-- Unique reference code for tracking submissions
-- Role-based access for admin and staff users
-- Department inbox and assignment workflow
-- Status updates and history tracking
-- Staff dashboard and reporting pages
-- Complaint and suggestion categorization
-- Secure login with session-based authentication
+- CSPC-only user registration with email verification, secure login/logout, profile and password management
+- User dashboard with request history, tracking numbers, notifications, and status polling
+- Anonymous requests accept any valid email, collect no name, and receive separate tracking and reference numbers
+- Request attachments (PDF, PNG, JPEG, WebP, TXT, DOCX; maximum five files, 8 MB each)
+- Private attachment downloads with account/department authorization
+- Email confirmations and status notifications through Gmail SMTP
+- Role-based staff dashboard, department inboxes, request review, assignment, account management, and reporting
+- PostgreSQL schema migrations, indexes, constraints, persistent sessions, and login throttling
 
-## Prerequisites
+## Requirements
 
-Before running the project, make sure you have:
+- Node.js 18 or later
+- A PostgreSQL database (Supabase PostgreSQL is supported)
+- Gmail SMTP credentials if email delivery is required
+- MySQL access only if migrating data from the previous MySQL installation
 
-- [Node.js](https://nodejs.org/) installed
-- MySQL running locally (for example through XAMPP)
-- npm package manager
+## Setup
 
-## Installation and Setup
+1. Install packages:
 
-1. Clone the repository:
+   ```sh
+   npm install
+   ```
 
-```bash
-git clone <repository-url>
-cd school-feedback-system
-```
+2. Copy `.env.example` to `.env`. Set `DATABASE_URL` to the PostgreSQL connection string from Supabase or your PostgreSQL provider. Keep credentials and the `.env` file private.
 
-2. Install dependencies:
+3. Configure the database and session:
 
-```bash
-npm install
-```
+   ```env
+   DATABASE_URL=postgresql://<user>:<password>@<host>:5432/<database>?sslmode=require
+   PGSSL=true
+   SESSION_SECRET=<at-least-32-random-characters>
+   ```
 
-If you are using Windows PowerShell and scripts are blocked, use:
+   Supabase connection pooler or direct connection strings are supported. Keep SSL enabled for hosted databases. Generate a session secret with:
 
-```bash
-npm.cmd install
-```
+   ```sh
+   node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"
+   ```
 
-3. Create the environment file:
+4. Apply the PostgreSQL migrations:
 
-```bash
-copy .env.example .env
-```
+   ```sh
+   npm run db:migrate
+   ```
 
-4. Update the values in `.env` based on your local MySQL setup.
+5. If starting with an empty database, create the first administrator interactively. The password is entered without terminal echo:
 
-## Configuration
+   ```sh
+   npm run create-admin -- admin@example.com "School Administrator"
+   ```
 
-Copy `.env.example` to `.env` and set the values:
+   If migrating an existing MySQL installation, migrate its accounts and requests instead (see below); that source database should already contain its administrator account.
+
+6. Configure Gmail SMTP for email delivery:
+
+   ```env
+   SMTP_HOST=smtp.gmail.com
+   SMTP_PORT=587
+   SMTP_SECURE=false
+   SMTP_USER=<gmail-address>
+   SMTP_PASS=<gmail-app-password>
+   MAIL_FROM=<gmail-address>
+   APP_URL=https://your-public-hostname
+   ```
+
+   Use a Gmail App Password where required. Set `MAIL_FROM` to the authenticated `SMTP_USER` address; Gmail may reject unverified sender addresses. If they differ, the app uses `SMTP_USER` as the sender. `APP_URL` must be the public HTTPS application URL so email tracking links are correct. Emails never attach uploaded files. Regular account requests include only the tracking number; anonymous requests also include their separate anonymous reference number. Email send failures are reported in the interface and logged; the request and tracking number remain saved.
+
+7. Start the server:
+
+   ```sh
+   npm start
+   ```
+
+   Open `http://localhost:3000`.
+
+## Migrate data from MySQL
+
+The PostgreSQL migrations create the schema and seed the standard departments, categories, and statuses. To preserve data in an existing MySQL database, set these additional environment variables in the local, untracked `.env` file:
 
 ```env
-PORT=3000
-DB_HOST=localhost
-DB_PORT=3306
-DB_USER=root
-DB_PASSWORD=
-DB_NAME=school_feedback_system
-SESSION_SECRET=replace_this_with_a_long_random_secret
+LEGACY_DB_HOST=<mysql-host>
+LEGACY_DB_PORT=3306
+LEGACY_DB_USER=<mysql-user>
+LEGACY_DB_PASSWORD=<mysql-password>
+LEGACY_DB_NAME=<mysql-database>
 ```
 
-Generate a secure session secret with:
+Then run:
 
-```bash
-node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+```sh
+npm run db:migrate
+npm run db:migrate:mysql
 ```
 
-The `.env` file contains sensitive values and should not be committed to the repository.
+The importer copies departments, categories, statuses, users, feedback, and both history tables in a transaction, preserves IDs and relationships, and advances PostgreSQL identity sequences. Review its row-count output before switching traffic. Keep a verified backup of the MySQL database until migration checks are complete.
 
-## Database Setup
+## Configuration and operations
 
-1. Start MySQL from XAMPP.
-2. Open phpMyAdmin at `http://localhost/phpmyadmin`.
-3. Create a database named `school_feedback_system`.
-4. Import the SQL file from `database/school_feedback_system.sql`.
+| Variable | Purpose |
+|---|---|
+| `PORT` | HTTP port (default `3000`) |
+| `DATABASE_URL` | PostgreSQL/Supabase connection string |
+| `PGSSL` | Set to `true` when the provider requires an explicit TLS connection |
+| `DB_POOL_SIZE` | PostgreSQL pool size (default `10`) |
+| `SESSION_SECRET` | Session signing key; required in production |
+| `TRUST_PROXY` | Set to `true` only behind a trusted reverse proxy |
+| `UPLOAD_DIR` | Private durable file-storage directory (default `private_uploads/`) |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE` | Gmail SMTP server settings |
+| `SMTP_USER`, `SMTP_PASS`, `MAIL_FROM` | SMTP account and sender; configure through environment variables |
+| `APP_URL` | Public base URL used in email tracking links |
 
-The database includes tables such as:
-- `users`
-- `departments`
-- `categories`
-- `statuses`
-- `feedback`
-- `feedback_history`
-- `feedback_assignment_history`
+Uploaded files are stored outside the static web root and are never served without an authorization check. For production, mount `UPLOAD_DIR` on durable, access-controlled storage and back it up. Use HTTPS, restrict database and SMTP credentials, and configure the hosting platform's secret manager instead of committing `.env`.
 
-## Running the Application
-
-Start the app with:
-
-```bash
-node app.js
-```
-
-Or run it in development mode with auto-restart:
-
-```bash
-npm run dev
-```
-
-Then open:
-
-```text
-http://localhost:3000
-```
-
-The console should display a message similar to:
-
-```text
-Connected to MySQL database!
-```
-
-## Main Pages
+## Routes
 
 | Page | Route |
 |---|---|
 | Home | `/` |
-| Submit feedback | `/feedback/submit` |
-| Track submission | `/feedback/track` |
-| Staff login | `/auth/login` |
+| Submit request | `/feedback/submit` |
+| Track by tracking or reference number | `/feedback/track` |
+| Register / sign in | `/auth/register`, `/auth/login` |
+| User dashboard / profile | `/user/dashboard`, `/user/profile` |
 | Staff dashboard | `/staff/dashboard` |
+| Administrator review | `/feedback/admin` |
+| Account management | `/auth/create-staff` |
 
-## Test Accounts
+## Maintenance
 
-These sample accounts are intended for local testing only.
+- Change an existing account's password securely: `npm run set-password -- <email>`
+- Apply future PostgreSQL migrations with `npm run db:migrate`
+- Keep `.env`, private uploads, and database backups out of version control.
 
-Set a known password for each account once from the project folder:
-
-```bash
-node scripts/set-password.js admin@school.edu "Test-Pass-2026"
-node scripts/set-password.js joy@school.edu "Test-Pass-2026"
-node scripts/set-password.js guidance.staff@school.edu "Test-Pass-2026"
-node scripts/set-password.js it@school.edu "Test-Pass-2026"
-node scripts/set-password.js academic.head@school.edu "Test-Pass-2026"
-node scripts/set-password.js admin.staff@school.edu "Test-Pass-2026"
-node scripts/set-password.js management.test@school.edu "Test-Pass-2026"
-node scripts/set-password.js rene@school.edu "Test-Pass-2026"
-```
-
-| Role | Email | Password |
-|---|---|---|
-| Administrator | admin@school.edu | Test-Pass-2026 |
-| Department Head (Facilities) | joy@school.edu | Test-Pass-2026 |
-| Guidance Staff | guidance.staff@school.edu | Test-Pass-2026 |
-| IT Staff | it@school.edu | Test-Pass-2026 |
-| Department Head (Academic) | academic.head@school.edu | Test-Pass-2026 |
-| Administrative Staff | admin.staff@school.edu | Test-Pass-2026 |
-| Institutional Management | management.test@school.edu | Test-Pass-2026 |
-| Faculty | rene@school.edu | Test-Pass-2026 |
-
-
-Use these accounts only for local testing. Replace or remove them before deploying to a real environment.
-
-
-## Project Structure
-
-```text
-app.js                Starts the server and loads the main app configuration
-config/               Database connection and configuration files
-middleware/           Authentication, authorization, and request checks
-lib/                  Shared helpers and utility logic
-routes/
-  auth.js              Login, logout, and staff account creation routes
-  feedback.js          Feedback submission, tracking, review, and assignment routes
-  staff.js             Dashboard and reporting routes
-views/                EJS templates for pages and partials
-public/               Static assets such as CSS and JavaScript
-database/             SQL export of the database schema/data
-scripts/              Utility scripts such as password reset
-```
-
-
-## Known Limitations
-
-
-- Session data is stored in memory, so all users are logged out when the server restarts.
-- There is no dedicated change-password page; password updates are handled with the script in `scripts/`.
-- Staff accounts can be created in the application but not edited or deleted from the UI.
-- No email notifications are currently implemented; submitters must use the reference code to track updates.
-- Anonymous submitters who lose their reference code cannot recover the submission.
-- File attachments are not supported.
-- Login lockout tracking is kept in memory and resets after server restart.
-- The app uses plain HTTP in development; production deployment should use HTTPS.
-- There is no automated test suite included in the repository.
-
-
-## AI Assistance Disclosure
-
-
-This project was developed with the assistance of ChatGPT, Claude (Anthropic), and Copilot. The AI was used to help refactor the application, design page templates and styling, test scenarios against a local database copy, and assist with documentation.
-
-
-The team reviewed the final implementation and remains responsible for understanding and maintaining the codebase.
-
-
-## License
-
-
-This project is licensed under the MIT License. See the [LICENSE](LICENSE) file for details.
-
+No Supabase project, Gmail account, or legacy MySQL credentials are bundled with the repository. Configure those through local environment variables before database migration or end-to-end email delivery tests.

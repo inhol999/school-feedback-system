@@ -1,5 +1,5 @@
 ALTER TABLE feedback_assignment_history
-    ADD COLUMN IF NOT EXISTS remarks TEXT NULL AFTER new_department_id;
+    ADD COLUMN IF NOT EXISTS remarks TEXT;
 
 INSERT INTO statuses (status_name)
 SELECT 'Returned for Further Action'

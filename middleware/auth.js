@@ -1,30 +1,19 @@
 const crypto = require('crypto');
+const db = require('../config/db');
 
 function renderDenied(res, status, title, message) {
-    return res.status(status).render('error', {
-        code: status,
-        title,
-        message
-    });
+    return res.status(status).render('error', { code: status, title, message });
 }
 
 function requireLogin(req, res, next) {
-    if (!req.session.user) {
-        return res.redirect('/auth/login');
-    }
-
+    if (!req.session.user) return res.redirect('/auth/login');
     next();
 }
 
-// Allows only the listed roles. Example: requireRole('admin', 'it_staff')
 function requireRole(...roles) {
     return (req, res, next) => {
         const user = req.session.user;
-
-        if (!user) {
-            return res.redirect('/auth/login');
-        }
-
+        if (!user) return res.redirect('/auth/login');
         if (!roles.includes(user.role)) {
             return renderDenied(
                 res,
@@ -33,32 +22,46 @@ function requireRole(...roles) {
                 'Your account does not have permission to open this page.'
             );
         }
-
         next();
     };
 }
 
 const requireAdmin = requireRole('admin');
 
-// Protects every form that logged-in staff submit.
-// The token is created at login and must come back with each POST.
+async function refreshSessionUser(req, res, next) {
+    if (!req.session || !req.session.user) return next();
+
+    try {
+        const [accounts] = await db.query(
+            `SELECT id, full_name, email, role, department_id, is_active
+             FROM users
+             WHERE id = ?
+             LIMIT 1`,
+            [req.session.user.id]
+        );
+        if (!accounts.length || !accounts[0].is_active) {
+            return req.session.destroy(error => {
+                if (error) return next(error);
+                res.clearCookie('school_feedback.sid');
+                next();
+            });
+        }
+        req.session.user = accounts[0];
+        next();
+    } catch (error) {
+        next(error);
+    }
+}
+
 function verifyCsrf(req, res, next) {
-    if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
-        return next();
-    }
+    if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return next();
+    if (req.is('multipart/form-data')) return next();
 
-    // Visitors who are not logged in have nothing to protect.
-    if (!req.session || !req.session.user) {
-        return next();
-    }
-
-    const sent = String((req.body && req.body._csrf) || '');
-    const expected = String(req.session.csrfToken || '');
-
-    const valid =
-        sent.length > 0 &&
+    const sent = Buffer.from(String((req.body && req.body._csrf) || ''));
+    const expected = Buffer.from(String(req.session && req.session.csrfToken || ''));
+    const valid = sent.length > 0 &&
         sent.length === expected.length &&
-        crypto.timingSafeEqual(Buffer.from(sent), Buffer.from(expected));
+        crypto.timingSafeEqual(sent, expected);
 
     if (!valid) {
         return renderDenied(
@@ -68,55 +71,85 @@ function verifyCsrf(req, res, next) {
             'Your form could not be verified. Go back, refresh the page, and try again.'
         );
     }
-
     next();
 }
 
-// Slows down password guessing: 5 wrong attempts locks that email + device for 15 minutes.
-const attempts = new Map();
+function ensureCsrfToken(req) {
+    if (req.session && !req.session.csrfToken) {
+        req.session.csrfToken = crypto.randomBytes(24).toString('hex');
+    }
+}
+
 const MAX_ATTEMPTS = 5;
 const LOCK_MS = 15 * 60 * 1000;
 
-function attemptKey(req, email) {
-    return `${req.ip}|${String(email || '').toLowerCase()}`;
+async function loginLockedFor(req, email) {
+    const [rows] = await db.query(
+        `SELECT MAX(locked_until) AS locked_until
+         FROM login_attempts
+         WHERE email = ? AND ip_address IN (?, '*')`,
+        [String(email || '').toLowerCase(), String(req.ip || 'unknown')]
+    );
+    const until = rows[0] && rows[0].locked_until
+        ? new Date(rows[0].locked_until).getTime()
+        : 0;
+    return until > Date.now() ? Math.ceil((until - Date.now()) / 60000) : 0;
 }
 
-function loginLockedFor(req, email) {
-    const entry = attempts.get(attemptKey(req, email));
+async function recordFailedLogin(req, email) {
+    const normalizedEmail = String(email || '').toLowerCase();
+    const addresses = [String(req.ip || 'unknown'), '*'];
 
-    if (!entry) return 0;
+    await db.withTransaction(async connection => {
+        await connection.query(
+            'SELECT pg_advisory_xact_lock(hashtext(?))',
+            [normalizedEmail]
+        );
+        for (const address of addresses) {
+            const [rows] = await connection.query(
+                `SELECT attempts, window_started_at
+                 FROM login_attempts
+                 WHERE email = ? AND ip_address = ?
+                 FOR UPDATE`,
+                [normalizedEmail, address]
+            );
+            const previous = rows[0];
+            const expired = !previous ||
+                Date.now() - new Date(previous.window_started_at).getTime() >= LOCK_MS;
+            const attempts = expired ? 1 : Number(previous.attempts) + 1;
+            const startedAt = expired ? new Date() : previous.window_started_at;
+            const lockedUntil = attempts >= MAX_ATTEMPTS
+                ? new Date(Date.now() + LOCK_MS)
+                : null;
 
-    if (Date.now() - entry.first > LOCK_MS) {
-        attempts.delete(attemptKey(req, email));
-        return 0;
-    }
-
-    if (entry.count >= MAX_ATTEMPTS) {
-        return Math.ceil((LOCK_MS - (Date.now() - entry.first)) / 60000);
-    }
-
-    return 0;
+            await connection.query(
+                `INSERT INTO login_attempts
+                    (email, ip_address, attempts, window_started_at, locked_until)
+                 VALUES (?, ?, ?, ?, ?)
+                 ON CONFLICT (email, ip_address)
+                 DO UPDATE SET attempts = EXCLUDED.attempts,
+                               window_started_at = EXCLUDED.window_started_at,
+                               locked_until = EXCLUDED.locked_until`,
+                [normalizedEmail, address, attempts, startedAt, lockedUntil]
+            );
+        }
+    });
 }
 
-function recordFailedLogin(req, email) {
-    const key = attemptKey(req, email);
-    const entry = attempts.get(key);
-
-    if (!entry || Date.now() - entry.first > LOCK_MS) {
-        attempts.set(key, { count: 1, first: Date.now() });
-    } else {
-        entry.count += 1;
-    }
-}
-
-function clearFailedLogins(req, email) {
-    attempts.delete(attemptKey(req, email));
+async function clearFailedLogins(req, email) {
+    await db.query(
+        `DELETE FROM login_attempts
+         WHERE email = ? AND ip_address IN (?, '*')`,
+        [String(email || '').toLowerCase(), String(req.ip || 'unknown')]
+    );
 }
 
 module.exports = {
     requireLogin,
     requireRole,
     requireAdmin,
+    refreshSessionUser,
+    ensureCsrfToken,
     verifyCsrf,
     loginLockedFor,
     recordFailedLogin,

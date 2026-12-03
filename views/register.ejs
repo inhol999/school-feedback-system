@@ -1,0 +1,60 @@
+<%- include('partials/head', { title: 'Create account', bodyClass: 'body--auth' }) %>
+<main id="main" class="auth">
+    <div class="auth__panel card">
+        <a class="brand" href="/"><%- include('partials/brand') %></a>
+        <h1>Create your account</h1>
+        <p class="muted">Register to submit requests, keep a history, and receive status updates.</p>
+        <% if (error) { %>
+            <div class="alert alert--error" role="alert"><%- icon('alert', 18) %><span><%= error %></span></div>
+        <% } %>
+        <form action="/auth/register" method="POST" class="form" id="registration-form">
+            <%- include('partials/csrf') %>
+            <div class="field">
+                <label for="full_name">Full name</label>
+                <input class="input" type="text" id="full_name" name="full_name" maxlength="150"
+                       autocomplete="name" value="<%= values.full_name || '' %>" required>
+            </div>
+            <div class="field">
+                <label for="email">Email address</label>
+                <input class="input" type="email" id="email" name="email" maxlength="254"
+                       autocomplete="email" pattern="[^@]+@my\.cspc\.edu\.ph"
+                       title="Use your official CSPC address ending in @my.cspc.edu.ph."
+                       value="<%= values.email || '' %>" required>
+                <p class="hint">Use your official CSPC email ending in <strong>@my.cspc.edu.ph</strong>. A verification link will be sent before activation.</p>
+            </div>
+            <div class="field">
+                <label for="password">Password</label>
+                <input class="input" type="password" id="password" name="password"
+                       minlength="12" maxlength="72" autocomplete="new-password" required>
+            </div>
+            <div class="field">
+                <label for="confirm_password">Confirm password</label>
+                <input class="input" type="password" id="confirm_password" name="confirm_password"
+                       minlength="12" maxlength="72" autocomplete="new-password" required>
+            </div>
+            <button type="submit" class="btn btn--primary btn--lg btn--block">Create account</button>
+        </form>
+        <p class="muted small">Already registered? <a href="/auth/login">Log in</a></p>
+        <p class="auth__back"><a href="/"><%- icon('back', 16) %> Back to home</a></p>
+    </div>
+</main>
+<script>
+    const registrationForm = document.getElementById('registration-form');
+    const registrationEmail = document.getElementById('email');
+
+    registrationForm.addEventListener('submit', function (event) {
+        const email = registrationEmail.value.trim();
+        if (!/^[^\s@]+@my\.cspc\.edu\.ph$/i.test(email)) {
+            event.preventDefault();
+            registrationEmail.setCustomValidity('Registration is restricted to official CSPC institutional email accounts (@my.cspc.edu.ph).');
+            registrationEmail.reportValidity();
+        } else {
+            registrationEmail.setCustomValidity('');
+        }
+    });
+
+    registrationEmail.addEventListener('input', function () {
+        registrationEmail.setCustomValidity('');
+    });
+</script>
+<%- include('partials/foot') %>

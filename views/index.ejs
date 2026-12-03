@@ -6,8 +6,9 @@
         <div class="hero__copy">
             <h1>Tell the school what needs to change.</h1>
             <p class="lede">
-                Send feedback, a suggestion, or a concern. Use your name or stay anonymous.
-                You get a reference code to follow it from first review to resolution.
+                Send feedback, a suggestion, or a concern. Register with your official CSPC email,
+                or submit anonymously with any valid email address. Anonymous submissions do not
+                display your identity.
             </p>
 
             <div class="actions">
@@ -15,17 +16,11 @@
                 <a class="btn btn--ghost btn--lg" href="/feedback/track">Track a submission</a>
             </div>
 
-            <% if (stats && stats.total > 0) { %>
-                <p class="hero__proof">
-                    <strong><%= stats.total %></strong> <%= stats.total === 1 ? 'submission' : 'submissions' %> received,
-                    <strong><%= stats.resolved %></strong> resolved so far.
-                </p>
-            <% } %>
         </div>
 
         <figure class="ticket" aria-label="Example of a reference ticket">
             <div class="ticket__main">
-                <span class="ticket__label">Reference code</span>
+                <span class="ticket__label">Tracking number</span>
                 <span class="ticket__code">9B5F-485A-7549-2EE0</span>
                 <p class="ticket__subject">Water fountain on the 2nd floor is broken</p>
                 <ol class="mini-steps">
@@ -48,7 +43,7 @@
             </li>
             <li>
                 <h3>Keep your code</h3>
-                <p>Right after you submit, you get a reference code. It is the only thing you need to follow up, even if you stayed anonymous.</p>
+                <p>After submitting, you get a tracking number to check your request. If you have an account, you can also find it on your dashboard.</p>
             </li>
             <li>
                 <h3>Follow it through</h3>

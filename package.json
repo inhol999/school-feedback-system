@@ -6,7 +6,11 @@
   "scripts": {
     "start": "node app.js",
     "dev": "nodemon app.js",
-    "set-password": "node scripts/set-password.js"
+    "test": "node --test",
+    "set-password": "node scripts/set-password.js",
+    "create-admin": "node scripts/create-admin.js",
+    "db:migrate": "node scripts/migrate-postgres.js",
+    "db:migrate:mysql": "node scripts/migrate-mysql-to-postgres.js"
   },
   "keywords": [],
   "author": "",
@@ -14,13 +18,17 @@
   "type": "commonjs",
   "dependencies": {
     "bcrypt": "^6.0.0",
+    "connect-pg-simple": "^10.0.0",
     "dotenv": "^18.0.8",
     "ejs": "^7.0.1",
     "express": "^5.3.0",
     "express-session": "^1.19.0",
-    "mysql2": "^3.24.6"
+    "multer": "^2.5.0",
+    "mysql2": "^3.24.6",
+    "nodemailer": "^10.6.3",
+    "pg": "^8.23.1"
   },
   "devDependencies": {
-    "nodemon": "^3.1.14"
+    "nodemon": "3.1.11"
   }
 }

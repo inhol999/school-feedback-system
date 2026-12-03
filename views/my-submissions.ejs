@@ -24,7 +24,7 @@
                 <div class="item__main">
                     <h2><%= item.subject %></h2>
                     <p class="muted"><%= item.category_name %>, submitted <%= fmtDate(item.created_at) %></p>
-                    <p class="sub">Reference <%= formatRef(item.reference_code) %></p>
+                    <p class="sub">Tracking <%= formatRef(item.reference_code) %></p>
                 </div>
                 <div class="item__side">
                     <%- include('partials/status-badge', { badgeStatus: item.status_name }) %>

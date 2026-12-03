@@ -6,9 +6,19 @@
             <a href="/feedback/submit"<%- here.startsWith('/feedback/submit') ? ' aria-current="page"' : '' %>>Submit feedback</a>
             <a href="/feedback/track"<%- here.startsWith('/feedback/track') ? ' aria-current="page"' : '' %>>Track submission</a>
             <% if (me) { %>
-                <a class="btn btn--primary btn--sm" href="/staff/dashboard">Dashboard</a>
+                <% if (me.role === 'user') { %>
+                    <a class="btn btn--primary btn--sm" href="/user/dashboard">My dashboard</a>
+                    <a class="btn btn--ghost btn--sm" href="/user/profile">Profile</a>
+                <% } else { %>
+                    <a class="btn btn--primary btn--sm" href="/staff/dashboard">Staff dashboard</a>
+                <% } %>
+                <form action="/auth/logout" method="POST" class="nav-logout">
+                    <%- include('csrf') %>
+                    <button class="btn btn--ghost btn--sm" type="submit">Log out</button>
+                </form>
             <% } else { %>
-                <a class="btn btn--ghost btn--sm" href="/auth/login">Staff login</a>
+                <a class="btn btn--ghost btn--sm" href="/auth/login">Log in</a>
+                <a class="btn btn--primary btn--sm" href="/auth/register">Create account</a>
             <% } %>
         </nav>
     </div>

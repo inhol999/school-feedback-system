@@ -1,12 +1,19 @@
 const express = require('express');
 const crypto = require('crypto');
+const fs = require('fs').promises;
+const path = require('path');
+const multer = require('multer');
 
 const router = express.Router();
 const db = require('../config/db');
-const { requireLogin, requireRole } = require('../middleware/auth');
+const { requireLogin, requireRole, verifyCsrf } = require('../middleware/auth');
 const { DEPT_ROLES, FEEDBACK_TYPES } = require('../lib/constants');
 const { normalizeRef, parseId, safeReturn, roleLabel } = require('../lib/helpers');
+const { isValidEmailAddress } = require('../lib/emailValidation');
 const { parseFilters, listFeedback, lookups } = require('../lib/feedbackQueries');
+const { sendSubmissionConfirmation } = require('../lib/mailer');
+const { notifyFeedbackUpdate } = require('../lib/feedbackNotifications');
+const { getUploadDirectory } = require('../lib/storage');
 
 const SUBJECT_MAX = 200;
 const DESCRIPTION_MAX = 5000;
@@ -14,6 +21,56 @@ const REMARKS_MAX = 1000;
 
 const MANAGE_ROLES = ['admin', 'institutional_management', ...DEPT_ROLES];
 const TRACKING_STEPS = ['Received', 'Under review', 'In progress', 'Resolved'];
+const MAX_FILE_SIZE = 8 * 1024 * 1024;
+const ALLOWED_FILES = {
+    '.pdf': 'application/pdf',
+    '.png': 'image/png',
+    '.jpg': 'image/jpeg',
+    '.jpeg': 'image/jpeg',
+    '.webp': 'image/webp',
+    '.txt': 'text/plain',
+    '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+};
+const upload = multer({
+    storage: multer.memoryStorage(),
+    limits: { fileSize: MAX_FILE_SIZE, files: 5 },
+    fileFilter(req, file, callback) {
+        const extension = path.extname(file.originalname).toLowerCase();
+        if (ALLOWED_FILES[extension] !== file.mimetype) {
+            return callback(Object.assign(
+                new Error('Unsupported file type.'),
+                { code: 'INVALID_FILE_TYPE' }
+            ));
+        }
+        callback(null, true);
+    }
+});
+
+function validFileContent(file) {
+    const bytes = file.buffer;
+    const startsWith = signature => signature.every((byte, index) => bytes[index] === byte);
+    const extension = path.extname(file.originalname).toLowerCase();
+    if (extension === '.pdf') return bytes.subarray(0, 5).toString() === '%PDF-';
+    if (extension === '.png') return startsWith([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    if (extension === '.jpg' || extension === '.jpeg') return startsWith([0xff, 0xd8, 0xff]);
+    if (extension === '.webp') return bytes.subarray(0, 4).toString() === 'RIFF' &&
+        bytes.subarray(8, 12).toString() === 'WEBP';
+    if (extension === '.docx') return startsWith([0x50, 0x4b, 0x03, 0x04]);
+    if (extension === '.txt') return !bytes.includes(0);
+    return false;
+}
+
+async function removeStoredFiles(files) {
+    for (const file of files) {
+        try {
+            await fs.unlink(file.path);
+        } catch (error) {
+            if (error.code !== 'ENOENT') {
+                console.error('Could not remove failed upload:', error.message);
+            }
+        }
+    }
+}
 
 function trackingStepIndex(statusName) {
     switch (statusName) {
@@ -56,6 +113,13 @@ function flash(req, type, message) {
     req.session.flash = { type, message };
 }
 
+function addNotificationWarning(req, result) {
+    if (result && result.error) {
+        const previous = req.session.flash && req.session.flash.message;
+        flash(req, 'error', [previous, result.error].filter(Boolean).join(' '));
+    }
+}
+
 // ---------------------------------------------------------------
 // Public: submit feedback
 // ---------------------------------------------------------------
@@ -65,17 +129,22 @@ async function renderSubmitForm(res, { error = null, values = {} } = {}, status 
         'SELECT id, category_name FROM categories ORDER BY id ASC'
     );
 
-    // CHANGED: this form is for students and guests, so nothing is prefilled,
-    // even when a staff member is logged in.
+    // Account holders use profile details; all other submissions are anonymous.
+    const registeredUser = res.locals.user && res.locals.user.role === 'user'
+        ? res.locals.user
+        : null;
     const prefill = {
-        submitter_name: '',
         submitter_email: '',
         feedback_type: 'Feedback',
+        ...(registeredUser ? {
+            submitter_email: registeredUser.email
+        } : {}),
         ...values
     };
 
     res.status(status).render('submit-feedback', {
         categories,
+        registeredUser,
         error,
         values: prefill,
         limits: { subject: SUBJECT_MAX, description: DESCRIPTION_MAX }
@@ -86,14 +155,18 @@ router.get('/submit', async (req, res) => {
     await renderSubmitForm(res);
 });
 
-router.post('/submit', async (req, res) => {
+router.post('/submit', upload.array('attachments', 5), verifyCsrf, async (req, res) => {
     const body = req.body || {};
-    const isAnonymous = body.is_anonymous === '1';
+    const registeredUser = req.session.user && req.session.user.role === 'user'
+        ? req.session.user
+        : null;
+    const isAnonymous = !registeredUser;
 
     const values = {
         is_anonymous: isAnonymous,
-        submitter_name: String(body.submitter_name || '').trim(),
-        submitter_email: String(body.submitter_email || '').trim(),
+        submitter_email: registeredUser
+            ? registeredUser.email
+            : String(body.submitter_email || '').trim().toLowerCase(),
         category_id: String(body.category_id || ''),
         feedback_type: String(body.feedback_type || 'Feedback'),
         subject: String(body.subject || '').trim(),
@@ -120,16 +193,16 @@ router.post('/submit', async (req, res) => {
         return showError(`Details must be ${DESCRIPTION_MAX} characters or fewer.`);
     }
 
-    if (values.submitter_name.length > 150) {
-        return showError('Name must be 150 characters or fewer.');
+    if (!values.submitter_email) {
+        return showError('Enter an email address to receive your confirmation and tracking details.');
     }
 
-    if (
-        !isAnonymous &&
-        values.submitter_email &&
-        !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(values.submitter_email)
-    ) {
-        return showError('Enter a valid email address, or leave it blank.');
+    if (values.submitter_email.length > 254) {
+        return showError('Email address must be 254 characters or fewer.');
+    }
+
+    if (!isValidEmailAddress(values.submitter_email)) {
+        return showError('Enter a valid email address.');
     }
 
     const categoryId = parseId(values.category_id);
@@ -141,6 +214,11 @@ router.post('/submit', async (req, res) => {
         return showError('Choose a category from the list.');
     }
 
+    const uploadedFiles = req.files || [];
+    if (uploadedFiles.some(file => !validFileContent(file))) {
+        return showError('One or more attachments do not match their file type.');
+    }
+
     const [statusRows] = await db.query(
         'SELECT id FROM statuses WHERE status_name = ?',
         ['Pending']
@@ -150,65 +228,126 @@ router.post('/submit', async (req, res) => {
         throw new Error('The "Pending" status is missing from the statuses table.');
     }
 
-    // Anonymous submissions keep no personal details and are not linked to an account.
-    const name = isAnonymous ? null : (values.submitter_name || null);
-    const email = isAnonymous ? null : (values.submitter_email || null);
-    const submittedBy =
-        !isAnonymous && req.session.user ? req.session.user.id : null;
+    const name = registeredUser ? registeredUser.full_name : null;
+    const email = values.submitter_email;
+    const submittedBy = registeredUser
+        ? req.session.user.id
+        : null;
+    const uploadDirectory = getUploadDirectory();
+    const storedFiles = [];
+    try {
+        if (uploadedFiles.length) await fs.mkdir(uploadDirectory, { recursive: true });
+        for (const file of uploadedFiles) {
+            const extension = path.extname(file.originalname).toLowerCase();
+            const storageName = `${crypto.randomUUID()}${extension}`;
+            const filePath = path.join(uploadDirectory, storageName);
+            await fs.writeFile(filePath, file.buffer, { flag: 'wx', mode: 0o600 });
+            storedFiles.push({
+                path: filePath,
+                storageName,
+                originalName: path.basename(file.originalname.replace(/\\/g, '/')).slice(0, 255),
+                mimeType: file.mimetype,
+                size: file.size
+            });
+        }
+    } catch (error) {
+        await removeStoredFiles(storedFiles);
+        throw error;
+    }
 
-    let referenceCode = null;
+    let trackingCode = null;
+    let anonymousReferenceCode = null;
 
     // Try again in the very unlikely case two codes collide.
-    for (let attempt = 0; attempt < 5 && !referenceCode; attempt += 1) {
-        const candidate = crypto.randomBytes(8).toString('hex').toUpperCase();
-
-        try {
-            await db.withTransaction(async conn => {
-                const [insert] = await conn.query(
-                    `INSERT INTO feedback
-                        (reference_code, submitter_name, submitter_email, is_anonymous,
-                         category_id, feedback_type, subject, description, status_id,
-                         assigned_department_id, submitted_by)
-                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`,
-                    [
-                        candidate,
-                        name,
-                        email,
-                        isAnonymous ? 1 : 0,
-                        categoryId,
-                        values.feedback_type,
-                        values.subject,
-                        values.description,
-                        statusRows[0].id,
-                        submittedBy
-                    ]
-                );
-                await conn.query(
-                    `INSERT INTO feedback_history
-                        (feedback_id, changed_by, old_status_id, new_status_id, remarks)
-                     VALUES (?, ?, NULL, ?, NULL)`,
-                    [insert.insertId, submittedBy, statusRows[0].id]
-                );
-            });
-            referenceCode = candidate;
-        } catch (err) {
-            if (err.code !== 'ER_DUP_ENTRY') throw err;
+    try {
+        for (let attempt = 0; attempt < 5 && !trackingCode; attempt += 1) {
+            const candidateTrackingCode = crypto.randomBytes(16).toString('hex').toUpperCase();
+            const candidateAnonymousReference = isAnonymous
+                ? crypto.randomBytes(16).toString('hex').toUpperCase()
+                : null;
+            try {
+                await db.withTransaction(async conn => {
+                    const [insert] = await conn.query(
+                        `INSERT INTO feedback
+                            (reference_code, anonymous_reference_code, submitter_name,
+                             submitter_email, is_anonymous,
+                             category_id, feedback_type, subject, description, status_id,
+                             assigned_department_id, submitted_by)
+                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)
+                         RETURNING id`,
+                        [
+                            candidateTrackingCode,
+                            candidateAnonymousReference,
+                            name,
+                            email,
+                            isAnonymous ? 1 : 0,
+                            categoryId,
+                            values.feedback_type,
+                            values.subject,
+                            values.description,
+                            statusRows[0].id,
+                            submittedBy
+                        ]
+                    );
+                    await conn.query(
+                        `INSERT INTO feedback_history
+                            (feedback_id, changed_by, old_status_id, new_status_id, remarks)
+                         VALUES (?, ?, NULL, ?, NULL)`,
+                        [insert.insertId, submittedBy, statusRows[0].id]
+                    );
+                    for (const file of storedFiles) {
+                        await conn.query(
+                            `INSERT INTO feedback_attachments
+                                (feedback_id, original_name, storage_name, mime_type, file_size)
+                             VALUES (?, ?, ?, ?, ?)`,
+                            [insert.insertId, file.originalName, file.storageName, file.mimeType, file.size]
+                        );
+                    }
+                });
+                trackingCode = candidateTrackingCode;
+                anonymousReferenceCode = candidateAnonymousReference;
+            } catch (error) {
+                if (error.code !== 'ER_DUP_ENTRY') throw error;
+            }
         }
+    } catch (error) {
+        await removeStoredFiles(storedFiles);
+        throw error;
     }
 
-    if (!referenceCode) {
-        throw new Error('Could not generate a unique reference code.');
+    if (!trackingCode) {
+        await removeStoredFiles(storedFiles);
+        throw new Error('Could not generate unique tracking and reference numbers.');
     }
+
+    const emailDestination = registeredUser
+        ? registeredUser.email
+        : email;
+    const emailResult = await sendSubmissionConfirmation({
+        reference_code: trackingCode,
+        anonymous_reference_code: anonymousReferenceCode,
+        is_anonymous: isAnonymous,
+        subject: values.subject,
+        description: values.description,
+        feedback_type: values.feedback_type,
+        submitter_name: name,
+        status_name: 'Pending',
+        created_at: new Date()
+    }, emailDestination);
+    req.session.lastEmailNotice = emailResult.error
+        ? emailResult.error
+        : null;
 
     // Redirecting means a page refresh cannot send the same feedback twice.
-    req.session.lastReference = referenceCode;
+    req.session.lastTrackingCode = trackingCode;
+    req.session.lastAnonymousReferenceCode = anonymousReferenceCode;
     req.session.save((err) => {
         if (err) {
             console.error(err);
             return res.status(500).render('error', {
                 code: 500,
                 title: 'Feedback saved',
-                message: `Your feedback was saved. Keep this reference code: ${referenceCode}`
+                message: `Your feedback was saved. Keep this tracking number: ${trackingCode}`
             });
         }
 
@@ -217,13 +356,22 @@ router.post('/submit', async (req, res) => {
 });
 
 router.get('/submitted', (req, res) => {
-    const referenceCode = req.session.lastReference;
+    const trackingCode = req.session.lastTrackingCode;
 
-    if (!referenceCode) {
+    if (!trackingCode) {
         return res.redirect('/feedback/submit');
     }
 
-    res.render('feedback-success', { reference_code: referenceCode });
+    const emailNotice = req.session.lastEmailNotice || null;
+    delete req.session.lastEmailNotice;
+    const anonymousReferenceCode = req.session.lastAnonymousReferenceCode || null;
+    delete req.session.lastTrackingCode;
+    delete req.session.lastAnonymousReferenceCode;
+    res.render('feedback-success', {
+        tracking_code: trackingCode,
+        anonymous_reference_code: anonymousReferenceCode,
+        emailNotice
+    });
 });
 
 // ---------------------------------------------------------------
@@ -267,9 +415,9 @@ router.get('/track', async (req, res) => {
          JOIN categories c ON f.category_id = c.id
          JOIN statuses s ON f.status_id = s.id
          LEFT JOIN departments d ON f.assigned_department_id = d.id
-         WHERE f.reference_code = ?
+         WHERE f.reference_code = ? OR f.anonymous_reference_code = ?
          LIMIT 1`,
-        [code]
+        [code, code]
     );
 
     if (results.length === 0) {
@@ -299,13 +447,13 @@ router.get('/track', async (req, res) => {
              JOIN statuses ns ON fh.new_status_id = ns.id
              JOIN feedback f ON fh.feedback_id = f.id
              LEFT JOIN users changed_by ON changed_by.id = fh.changed_by
-             WHERE f.reference_code = ?
+             WHERE f.id = ?
                AND (
                    fh.old_status_id IS NULL OR fh.old_status_id <> fh.new_status_id OR
                    (fh.visible_to_submitter = 1 AND fh.remarks IS NOT NULL AND TRIM(fh.remarks) != '')
                )
              ORDER BY fh.changed_at ASC, fh.id ASC`,
-        [code]
+        [feedback.id]
     );
 
     const updates = [{
@@ -691,7 +839,7 @@ router.get('/department-history', requireRole(...DEPT_ROLES), async (req, res) =
                  LEFT JOIN statuses os ON os.id = fh.old_status_id
                  JOIN statuses ns ON ns.id = fh.new_status_id
                  LEFT JOIN users u ON u.id = fh.changed_by
-                 WHERE fh.feedback_id IN (?)
+                 WHERE fh.feedback_id = ANY(?)
                    AND (u.role = 'admin' OR u.department_id = ? OR u.id IS NULL)
                  ORDER BY fh.changed_at DESC, fh.id DESC`,
                 [ids, departmentId]
@@ -708,7 +856,7 @@ router.get('/department-history', requireRole(...DEPT_ROLES), async (req, res) =
                  LEFT JOIN departments od ON od.id = ah.old_department_id
                  JOIN departments nd ON nd.id = ah.new_department_id
                  LEFT JOIN users u ON u.id = ah.changed_by
-                 WHERE ah.feedback_id IN (?)
+                 WHERE ah.feedback_id = ANY(?)
                    AND (ah.old_department_id = ? OR ah.new_department_id = ?)
                  ORDER BY ah.changed_at DESC, ah.id DESC`,
                 [ids, departmentId, departmentId]
@@ -765,7 +913,7 @@ router.get('/my-submissions', requireLogin, (req, res) =>
         view: 'my-submissions',
         basePath: '/feedback/my-submissions',
         pageTitle: 'My submissions',
-        intro: 'Feedback you sent while logged in. Anonymous submissions are not listed here, so keep their reference codes.',
+        intro: 'Feedback you sent while logged in, including anonymous submissions linked to your account.',
         canAssign: false,
         showDepartmentFilter: false
     })
@@ -838,7 +986,7 @@ router.get('/view/:id', requireRole(...MANAGE_ROLES), async (req, res) => {
 
     const feedback = rows[0];
 
-    const [[statusHistory], [assignments], lists] = await Promise.all([
+    const [[statusHistory], [assignments], [attachments], lists] = await Promise.all([
         db.query(
             `SELECT
                 fh.id,
@@ -882,6 +1030,13 @@ router.get('/view/:id', requireRole(...MANAGE_ROLES), async (req, res) => {
                 user.department_id || -1,
                 user.department_id || -1
             ]
+        ),
+        db.query(
+            `SELECT id, original_name, mime_type, file_size, uploaded_at
+             FROM feedback_attachments
+             WHERE feedback_id = ?
+             ORDER BY id`,
+            [id]
         ),
         lookups()
     ]);
@@ -944,10 +1099,14 @@ router.get('/view/:id', requireRole(...MANAGE_ROLES), async (req, res) => {
             feedback.submitter_email ||
             'Name not provided';
         submitterEmail = feedback.submitter_email || feedback.account_email || null;
+    } else {
+        submitter = 'Anonymous';
+        submitterEmail = null;
     }
 
     res.render('feedback-detail', {
         feedback,
+        attachments,
         submitter,
         submitterEmail,
         events,
@@ -1063,7 +1222,8 @@ router.post('/view/:id/status', requireRole('admin', ...DEPT_ROLES), async (req,
 
         return {
             type: oldStatusId === newStatusId ? 'note' : 'changed',
-            statusName: newStatus
+            statusName: newStatus,
+            visibleToSubmitter
         };
     });
 
@@ -1094,6 +1254,20 @@ router.post('/view/:id/status', requireRole('admin', ...DEPT_ROLES), async (req,
             break;
         default:
             flash(req, 'success', `Status updated to ${outcome.statusName}.`);
+    }
+
+    if (
+        ['changed', 'note'].includes(outcome.type) &&
+        (outcome.type === 'changed' || outcome.visibleToSubmitter)
+    ) {
+        addNotificationWarning(
+            req,
+            await notifyFeedbackUpdate(
+                id,
+                outcome.statusName,
+                outcome.visibleToSubmitter ? remarks : null
+            )
+        );
     }
 
     res.redirect(detailUrl);
@@ -1151,6 +1325,7 @@ router.post('/view/:id/report', requireRole(...DEPT_ROLES), async (req, res) => 
         flash(req, 'error', 'Move the feedback to In Progress before submitting an action report.');
     } else {
         flash(req, 'success', 'Your action report was submitted to the Admin for review.');
+        addNotificationWarning(req, await notifyFeedbackUpdate(id, 'Awaiting Admin Review'));
     }
     return res.redirect(`/feedback/view/${id}`);
 });
@@ -1208,8 +1383,16 @@ router.post('/view/:id/review', requireRole('admin'), async (req, res) => {
         flash(req, 'error', 'Only reports awaiting Admin review can be decided.');
     } else if (outcome.type === 'return') {
         flash(req, 'success', 'The report was returned to its department for further action.');
+        addNotificationWarning(
+            req,
+            await notifyFeedbackUpdate(id, 'Returned for Further Action')
+        );
     } else {
         flash(req, 'success', 'The report was approved and the feedback was marked Resolved.');
+        addNotificationWarning(
+            req,
+            await notifyFeedbackUpdate(id, 'Resolved', remarks)
+        );
     }
     return res.redirect(`/feedback/view/${id}`);
 });
@@ -1329,7 +1512,8 @@ router.post('/view/:id/assign', requireRole('admin'), async (req, res) => {
             type: isPending && oldDepartmentId !== null && Number(oldDepartmentId) === departmentId
                 ? 'confirmed'
                 : 'assigned',
-            name: departmentRows[0].department_name
+            name: departmentRows[0].department_name,
+            statusName: isPending ? 'Assigned' : rows[0].status_name
         };
     });
 
@@ -1349,7 +1533,47 @@ router.post('/view/:id/assign', requireRole('admin'), async (req, res) => {
         flash(req, 'success', `Assigned to ${outcome.name}.`);
     }
 
+    if (['confirmed', 'assigned'].includes(outcome.type)) {
+        addNotificationWarning(req, await notifyFeedbackUpdate(id, outcome.statusName));
+    }
+
     res.redirect(returnTo);
+});
+
+router.get('/attachments/:id', requireRole(...MANAGE_ROLES), async (req, res) => {
+    const id = parseId(req.params.id);
+    if (!id) return notFound(res, 'That attachment could not be found.');
+    const [rows] = await db.query(
+        `SELECT a.storage_name, a.original_name,
+                f.id AS feedback_id, f.assigned_department_id
+         FROM feedback_attachments a
+         JOIN feedback f ON f.id = a.feedback_id
+         WHERE a.id = ?
+         LIMIT 1`,
+        [id]
+    );
+    if (!rows.length) return notFound(res, 'That attachment could not be found.');
+    if (!ownsFeedback(req.session.user, rows[0])) {
+        return notFound(res, 'That attachment is not available to your account.');
+    }
+
+    const uploadDirectory = getUploadDirectory();
+    const filePath = path.resolve(uploadDirectory, rows[0].storage_name);
+    if (!filePath.startsWith(`${uploadDirectory}${path.sep}`)) {
+        throw new Error('Stored attachment path is outside the configured upload directory.');
+    }
+    try {
+        await fs.access(filePath);
+    } catch (error) {
+        if (error.code === 'ENOENT') return notFound(res, 'The attachment file is unavailable.');
+        throw error;
+    }
+    return res.download(filePath, rows[0].original_name, {
+        headers: {
+            'Content-Type': 'application/octet-stream',
+            'X-Content-Type-Options': 'nosniff'
+        }
+    });
 });
 
 // ---------------------------------------------------------------
