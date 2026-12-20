@@ -4,3 +4,5 @@ node_modules/
 !.env.example
 private_uploads/
 .DS_Store
+.env
+.env.test
