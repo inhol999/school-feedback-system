@@ -15,6 +15,12 @@ const pool = new Pool({
         : undefined
 });
 
+// An idle client can lose its connection (database restart, network drop).
+// Without this listener, pg re-emits the error and the whole server exits.
+pool.on('error', (error) => {
+    console.error('Idle PostgreSQL client error:', error.message);
+});
+
 function compileQuery(sql, params = []) {
     let index = 0;
     const text = sql.replace(/\?/g, () => {
