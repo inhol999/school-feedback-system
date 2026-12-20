@@ -57,6 +57,19 @@ app.use((req, res, next) => {
 
 app.use(express.static(path.join(__dirname, 'public')));
 
+// Health check for the host and the smoke test. It runs before the session
+// middleware so it never creates a session, and it reports only ok/error.
+app.get('/health', async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    try {
+        await db.pool.query('SELECT 1');
+        res.status(200).json({ status: 'ok' });
+    } catch (error) {
+        console.error('Health check failed:', error.message);
+        res.status(503).json({ status: 'error' });
+    }
+});
+
 app.use(session({
     name: 'school_feedback.sid',
     secret: process.env.SESSION_SECRET,

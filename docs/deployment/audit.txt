@@ -1,0 +1,96 @@
+PRE-DEPLOYMENT AUDIT — School Feedback and Suggestion System
+Run on: 2026-12-20 11:54 (Asia/Manila)
+Commit audited: 1174911 (main) + branch lab3-deployment
+Node: v22.23.5   npm: 10.9.9
+
+================================================================
+1. History scan
+$ git log -p | grep -iE "password|secret|token|api[_-]?key" | head
+----------------------------------------------------------------
+-The application uses its own `users` table, bcrypt password hashes, PostgreSQL-backed sessions, and verification tokens. It does **not** use Supabase Auth or its browser API, so Supabase Auth Site URL, redirect allowlists, `SUPABASE_URL`, anon keys, and service-role keys are not part of this login flow. Do not put database credentials or service-role keys in browser code.
++The application uses its own `users` table, bcrypt password hashes, PostgreSQL-backed sessions, and five-minute, six-digit email verification codes. Codes are HMAC-hashed with `SESSION_SECRET` before storage, expire after five minutes, and are limited to five guesses per issuance. It does **not** use Supabase Auth or its browser API, so Supabase Auth Site URL, redirect allowlists, `SUPABASE_URL`, anon keys, and service-role keys are not part of this login flow. Do not put database credentials or service-role keys in browser code.
++Login failures are counted per account in PostgreSQL across devices; the tenth consecutive wrong password locks the account for ten minutes. Successful login clears the counter. The migration enables RLS on the users, login-attempt, and session tables without client policies; the server must connect as the database owner/privileged backend role, never from browser code.
+ Uploaded files are stored outside the static web root and are never served without an authorization check. For production, mount `UPLOAD_DIR` on durable, access-controlled storage and back it up. Use HTTPS, restrict database and SMTP credentials, and configure the hosting platform's secret manager instead of committing `.env`.
++  AND email_verification_token_hash IS NULL;
++function hashEmailVerificationCode(email, code, secret = process.env.SESSION_SECRET) {
++    if (!secret) {
++        throw new Error('SESSION_SECRET is required to hash email verification codes.');
++    return crypto.createHmac('sha256', secret)
++function emailVerificationCodeMatches(email, code, storedHash, secret) {
+
+$ git log --all --oneline -- .env        # was .env ever committed?
+(no output: .env has never been committed)
+
+$ git log --format="%h %ad %s" --date=short -S '<demo password>'   # value redacted here on purpose
+ed8a1ff 2026-12-03 put all features, fix error
+f31fa7f 2026-10-18 Fix README license and project docs
+b25bb22 2026-10-18 Update project README
+be7f3ac 2026-10-18 README with project details and features
+(Older README versions listed one shared demo password for eight seeded @school.edu
+staff accounts and the set-password commands that set it. The value is not repeated in this file.)
+
+================================================================
+2. Dependency audit
+$ npm audit --audit-level=high
+----------------------------------------------------------------
+# npm audit report
+
+semver  7.0.0 - 7.8.5
+Severity: moderate
+node-semver has Regular Expression Denial of Service (ReDoS) in range parsing - https://github.com/advisories/GHSA-rfgr-cjwv-66j6
+fix available via `npm audit fix`
+node_modules/semver
+
+1 moderate severity vulnerability
+
+To address all issues, run:
+  npm audit fix
+(exit code 0)
+
+$ npm audit --omit=dev
+found 0 vulnerabilities
+
+================================================================
+3. Production-only install and start
+$ npm ci --omit=dev && npm start
+----------------------------------------------------------------
+  run `npm fund` for details
+
+found 0 vulnerabilities
+
+> school-feedback-system@1.0.0 start
+> node app.js
+
+◇ injected env (13) from .env
+◇ injected env (0) from .env
+◇ injected env (0) from .env
+Server running at http://localhost:3000
+Connected to PostgreSQL database.
+
+================================================================
+4. Findings and result
+----------------------------------------------------------------
+History scan .......... FINDING (see below). No .env, database URL, SMTP password,
+                        API key or session secret was ever committed. SESSION_SECRET
+                        appears only as the placeholder in .env.example.
+npm audit (high) ...... PASS. 0 high, 0 critical. 1 moderate (semver, ReDoS) comes
+                        from a development dependency; `npm audit --omit=dev` reports
+                        0 vulnerabilities, so nothing vulnerable ships to production.
+Production install .... PASS. `npm ci --omit=dev` then `npm start` starts the server and
+                        connects to PostgreSQL. dotenv is a production dependency, so
+                        there is no "Cannot find module 'dotenv'" error.
+
+Finding: demo password in history
+- What: an old README (commits listed above, removed in a later commit) printed a shared
+  demo password for eight seeded staff accounts (admin@school.edu and others).
+- Risk: if any of those accounts were migrated into the live Supabase database with that
+  password, anyone who reads the repository history could log in as the administrator.
+- Action taken / required:
+  1. In the live Supabase SQL Editor, check whether the accounts exist:
+       SELECT email, role, is_active FROM users WHERE email LIKE '%@school.edu';
+  2. For every account found, either deactivate it in Staff Accounts or set a new password
+     with `npm run set-password -- <email>` (run against the live DATABASE_URL).
+  3. After telling the group, remove the old text from history with git filter-repo and
+     force-push, or record here why it was left (for example: accounts never existed in
+     the live database, so the value grants no access).
+- Status: <fill in: date, who, which option>

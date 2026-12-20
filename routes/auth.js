@@ -528,18 +528,8 @@ router.post('/verify/resend', async (req, res) => {
     });
 });
 
-// Log out (support both direct browser access and forms)
-router.get('/logout', (req, res) => {
-    req.session.destroy((err) => {
-        if (err) {
-            console.error(err);
-        }
-
-        res.clearCookie('school_feedback.sid');
-        res.redirect('/auth/login');
-    });
-});
-
+// Log out only through the POST form (with its CSRF token), so another
+// site cannot sign users out with a plain link or image tag.
 router.post('/logout', (req, res) => {
     req.session.destroy((err) => {
         if (err) {
