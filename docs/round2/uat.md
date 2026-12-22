@@ -1,9 +1,5 @@
 # Round 2 — User Acceptance Testing (UAT)
 
-**System:** School Feedback and Suggestion System  
-**Project:** Team ReneeGan — BSIT 3E  
-**Deployment:** https://studentfeedback-beige-phi.vercel.app  
-
 ## Participant P1 — Registered student, first use
 
 **Date:** December 22, 2026  
