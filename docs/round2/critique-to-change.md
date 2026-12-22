@@ -1,12 +1,5 @@
 # Round 2 — Critique-to-Change Log
 
-**System:** School Feedback and Suggestion System  
-**Repository:** https://github.com/jomaresantor14-source/school-feedback-system  
-**Live URL:** https://studentfeedback-beige-phi.vercel.app  
-**Basis:** Current repository files and the four Round 1 items recorded in the previous critique-to-change document.
-
-> **Before submission:** Add the exact GitHub issue URL and merged pull-request URL for each row. The uploaded repository does not contain the corresponding issue links or enough information to verify the PR numbers. Do not leave the bracketed fields in the final submission.
-
 | # | Round 1 critique | Issue link | What changed / current status | Evidence |
 |---|---|---|---|---|
 | C-01 | Regular users/students should be able to log in and manage or view their own submissions. | [Add the actual GitHub issue URL] | **Implemented.** Users can register with a CSPC email, verify their email, log in, and view their own submissions through the user dashboard. The user routes restrict request details and attachments to the owner. | [Add merged PR URL]. Code: `routes/auth.js`, `routes/user.js`, `middleware/auth.js`. Existing screenshots: `docs/deployment/img/01-register.png`, `03-login.png`, and `06-user-dashboard.png`. |
