@@ -50,7 +50,7 @@ You need: **Node.js 20 or later**, **Git**, a **PostgreSQL database** (a free Su
 1. Clone the repository and enter the folder.
 
    ```sh
-   git clone https://github.com/jomaresantor14-source/school-feedback-system.git
+   git clone [https://github.com/jomaresantor14-source/school-feedback-system.git](https://github.com/jomaresantor14-source/school-feedback-system.git)
    cd school-feedback-system
    ```
 
@@ -62,13 +62,13 @@ You need: **Node.js 20 or later**, **Git**, a **PostgreSQL database** (a free Su
 
 3. Create your environment file from the template.
 
-   - Windows PowerShell: `Copy-Item .env.example .env`
-   - macOS / Linux / Git Bash: `cp .env.example .env`
+- Windows PowerShell: `Copy-Item .env.example .env`
+- macOS / Linux / Git Bash: `cp .env.example .env`
 
 4. Create a database. With Supabase:
-   1. Go to https://supabase.com, sign in, and click **New project**. Choose a database password made of **letters and numbers only** and write it down. Leave **Enable Data API** unchecked.
-   2. When the project is ready, click **Connect** → **Direct** (connection string) → **Session pooler**, and copy the URI.
-   3. Replace `[YOUR-PASSWORD]` in the URI with your database password (remove the brackets).
+1. Go to https://supabase.com, sign in, and click **New project**. Choose a database password made of **letters and numbers only** and write it down. Leave **Enable Data API** unchecked.
+  2. When the project is ready, click **Connect** → **Direct** (connection string) → **Session pooler**, and copy the URI.
+  3. Replace `[YOUR-PASSWORD]` in the URI with your database password (remove the brackets).
 
    With a local PostgreSQL instead, use `postgresql://<user>:<password>@localhost:5432/<database>` and set `PGSSL=false`.
 
@@ -223,6 +223,8 @@ Vercel → project → **Logs** (runtime logs; filter by **Error**). Errors from
 Vercel → project → **Deployments** → find the last deployment that worked → **⋯** → **Instant Rollback** (or **Promote to Production**). This changes the code only; it does not undo a database migration. If a migration must be undone, write a new migration that reverses it.
 
 ## Known issues
+
+*Last updated for Round 2 (Lab 1.4 — December 22, 2026).*
 
 - **Attachments on Vercel are not durable.** Uploaded files are written to the server's disk (`UPLOAD_DIR`). Vercel's disk is temporary and read-only outside `/tmp`, so on the live site an upload may fail or a file may disappear after the instance restarts. Locally it works. Fix planned: store attachments in Supabase Storage. Until then, tell users to keep their own copy of anything they attach.
 - **Free database pauses after a week without activity.** Supabase pauses Free projects after about seven days of low activity. Open the site at least every few days before the defence; if it is paused, Supabase → project → **Resume project**.
