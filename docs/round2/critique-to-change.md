@@ -1,18 +1,25 @@
 # Round 2 — Critique-to-Change Log
 
-**System:** School Feedback System  
-**Live URL:** https://studentfeedback-beige-phi.vercel.app/  
-**Round 1 Critique Items Received:** 4
+**System:** School Feedback and Suggestion System  
+**Repository:** https://github.com/jomaresantor14-source/school-feedback-system  
+**Live URL:** https://studentfeedback-beige-phi.vercel.app  
+**Basis:** Current repository files and the four Round 1 items recorded in the previous critique-to-change document.
 
-| # | Critique Item (Summary) | Status | Action Taken / Technical Justification | PR / Evidence |
+> **Before submission:** Add the exact GitHub issue URL and merged pull-request URL for each row. The uploaded repository does not contain the corresponding issue links or enough information to verify the PR numbers. Do not leave the bracketed fields in the final submission.
+
+| # | Round 1 critique | Issue link | What changed / current status | Evidence |
 |---|---|---|---|---|
-| 1 | **User Login (not just Admins/Staff):** Regular users should be able to log in to manage or view their own submissions. | Deferred *(or Implemented — update as needed)* | The current system prioritizes **anonymous student submissions** with reference-code tracking to protect student privacy and encourage honest feedback. Staff and admin authentication uses `express-session` with role-based access control. Adding full student accounts would require a new `users` role, registration/password-reset flows, and privacy review, so it is documented under Known Issues / future scope. | PR #1 (session & route access control) / PR #2 (staff dashboard) — *or link new PR if implemented* |
-| 2 | **Photo Attachment for Feedback:** Users should be able to attach a photo when submitting feedback. | Deferred *(or Implemented — update as needed)* | Uploading user images requires secure file validation (MIME type/size limits), safe storage outside public routes (`private_uploads/` or object storage), and malware/abuse controls. To keep the serverless Vercel deployment stable without risking broken local uploads, this is deferred to post-Round 2 storage integration. | *Add PR link & screenshot if implemented; otherwise reference `README.md` Known issues* |
-| 3 | **Email Delivery of Reference Code (via Gmail):** Reference codes should be emailed to the user instead of only being shown on the website, so users have a backup copy. | Deferred *(or Implemented — update as needed)* | Sending reference codes via Gmail requires SMTP/transactional email credentials and rate-limiting to prevent spam abuse. Additionally, collecting an email address introduces a privacy trade-off for anonymous feedback. It is noted as an optional enhancement (opt-in email copy) while the website currently displays the reference code immediately on submission. | PR #5 (public feedback submission form UI) — *or link new PR if implemented* |
-| 4 | **Faculty System Feedback:** Faculty should be able to submit feedback about the system itself. | Deferred *(or Implemented — update as needed)* | The public submission form currently accepts feedback from any visitor, including faculty, and routes it into the admin reporting dashboard. Adding a dedicated faculty-only "System Feedback" category or internal portal route is noted as a low-risk enhancement for the next sprint. | PR #4 (admin reports & filtering) / PR #5 (submission form UI) |
+| C-01 | Regular users/students should be able to log in and manage or view their own submissions. | [Add the actual GitHub issue URL] | **Implemented.** Users can register with a CSPC email, verify their email, log in, and view their own submissions through the user dashboard. The user routes restrict request details and attachments to the owner. | [Add merged PR URL]. Code: `routes/auth.js`, `routes/user.js`, `middleware/auth.js`. Existing screenshots: `docs/deployment/img/01-register.png`, `03-login.png`, and `06-user-dashboard.png`. |
+| C-02 | Users should be able to attach a photo to feedback. | [Add the actual GitHub issue URL] | **Implemented with a deployment limitation.** The form accepts up to five supporting files, including PNG, JPEG, WebP, PDF, TXT, and DOCX. Uploads are stored outside the public folder. However, the current Vercel disk is temporary, so attachments may fail or disappear after an instance restarts. This limitation remains in the README Known issues; durable object storage is still needed. | [Add merged PR URL]. Code: `routes/feedback.js`, `lib/storage.js`, and `views/submit-feedback.ejs`. Existing form screenshot: `docs/deployment/img/04-submit.png`. README → Known issues. |
+| C-03 | The reference/tracking code should be emailed to the submitter. | [Add the actual GitHub issue URL] | **Implemented.** After submission, the system sends a confirmation email containing the tracking information. Registered users receive updates through their account email and dashboard notifications. Anonymous submitters receive the confirmation at the email address they provide. Delivery still depends on valid SMTP settings. | [Add merged PR URL]. Code: `routes/feedback.js`, `lib/mailer.js`, and `lib/feedbackNotifications.js`. Existing screenshots: `docs/deployment/img/05-submitted.png`, `18-anon-submitted.png`. |
+| C-04 | Faculty should be able to submit feedback about the system itself. | [Add the actual GitHub issue URL] | **Partly addressed.** Faculty can use the feedback submission form, and the system supports Feedback, Concern, and Suggestion submission types. However, there is no separate faculty-only system-feedback page or category. A dedicated option can be considered in a later update. | [Add merged PR URL]. Code: `views/submit-feedback.ejs`, `routes/feedback.js`, and `routes/staff.js`. Existing submission-form screenshot: `docs/deployment/img/04-submit.png`. |
 
----
+## Summary
 
-## Summary of Decisions
-* **Addressed / Verified in existing PRs:** Reference code display & submission UI (PR #5), admin filtering/reporting (PR #4), and session-based role protection (PR #1, PR #2).
-* **Deferred to `README.md` Known Issues (if not built before code freeze):** Student/user login accounts, photo upload storage, opt-in Gmail reference-code delivery, and a dedicated faculty system-feedback category.
+- **C-01:** Implemented — registered users can log in and manage their own submissions.
+- **C-02:** Implemented with a known limitation — file upload exists, but durable storage on Vercel is not yet provided.
+- **C-03:** Implemented — submission confirmation and status emails are supported when SMTP is configured.
+- **C-04:** Partly addressed — faculty can submit through the general form, but a separate faculty system-feedback option is not available.
+
+The automated test suite was run against the uploaded repository with `npm test`: **9 tests passed and 0 failed**. This is evidence for the automated unit tests only; it does not replace the manual screenshots or merged PR links required for each critique item.
+
