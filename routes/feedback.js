@@ -8,11 +8,16 @@ const router = express.Router();
 const db = require('../config/db');
 const { requireLogin, requireRole, verifyCsrf } = require('../middleware/auth');
 const { DEPT_ROLES, FEEDBACK_TYPES } = require('../lib/constants');
-const { normalizeRef, parseId, safeReturn, roleLabel } = require('../lib/helpers');
+const { normalizeRef, parseId, roleLabel } = require('../lib/helpers');
+const { departmentNameForCategory } = require('../lib/categoryRouting');
+const { ownsFeedback } = require('../lib/feedbackAccess');
 const { isValidEmailAddress } = require('../lib/emailValidation');
 const { parseFilters, listFeedback, lookups } = require('../lib/feedbackQueries');
 const { sendSubmissionConfirmation } = require('../lib/mailer');
-const { notifyFeedbackUpdate } = require('../lib/feedbackNotifications');
+const {
+    notifyDepartmentNewSubmission,
+    notifyFeedbackUpdate
+} = require('../lib/feedbackNotifications');
 const { getUploadDirectory } = require('../lib/storage');
 
 const SUBJECT_MAX = 200;
@@ -207,12 +212,27 @@ router.post('/submit', upload.array('attachments', 5), verifyCsrf, async (req, r
 
     const categoryId = parseId(values.category_id);
     const [categoryRows] = categoryId
-        ? await db.query('SELECT id FROM categories WHERE id = ?', [categoryId])
+        ? await db.query(
+            `SELECT c.id, c.category_name, mapping.department_id, d.department_name
+             FROM categories c
+             JOIN category_department_mappings mapping ON mapping.category_id = c.id
+             JOIN departments d ON d.id = mapping.department_id
+             WHERE c.id = ?`,
+            [categoryId]
+        )
         : [[]];
 
     if (categoryRows.length === 0) {
-        return showError('Choose a category from the list.');
+        return showError('Choose a category with a configured department from the list.');
     }
+    const expectedDepartmentName = departmentNameForCategory(categoryRows[0].category_name);
+    if (!expectedDepartmentName) {
+        return showError('That category is not configured for department routing. Contact an administrator.');
+    }
+    if (categoryRows[0].department_name !== expectedDepartmentName) {
+        throw new Error(`Department routing for "${categoryRows[0].category_name}" does not match the application configuration.`);
+    }
+    const assignedDepartmentId = categoryRows[0].department_id;
 
     const uploadedFiles = req.files || [];
     if (uploadedFiles.some(file => !validFileContent(file))) {
@@ -273,7 +293,7 @@ router.post('/submit', upload.array('attachments', 5), verifyCsrf, async (req, r
                              submitter_email, is_anonymous,
                              category_id, feedback_type, subject, description, status_id,
                              assigned_department_id, submitted_by)
-                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)
+                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                          RETURNING id`,
                         [
                             candidateTrackingCode,
@@ -286,6 +306,7 @@ router.post('/submit', upload.array('attachments', 5), verifyCsrf, async (req, r
                             values.subject,
                             values.description,
                             statusRows[0].id,
+                            assignedDepartmentId,
                             submittedBy
                         ]
                     );
@@ -334,9 +355,19 @@ router.post('/submit', upload.array('attachments', 5), verifyCsrf, async (req, r
         status_name: 'Pending',
         created_at: new Date()
     }, emailDestination);
-    req.session.lastEmailNotice = emailResult.error
-        ? emailResult.error
-        : null;
+    let departmentNotice;
+    try {
+        departmentNotice = await notifyDepartmentNewSubmission(trackingCode);
+    } catch (error) {
+        console.error(`Department notification failed for submission ${trackingCode}:`, error.message);
+        departmentNotice = {
+            error: 'Your request was saved, but its department notification could not be completed.'
+        };
+    }
+    req.session.lastEmailNotice = [
+        emailResult.error,
+        departmentNotice.error
+    ].filter(Boolean).join(' ') || null;
 
     // Redirecting means a page refresh cannot send the same feedback twice.
     req.session.lastTrackingCode = trackingCode;
@@ -526,11 +557,6 @@ async function renderList(req, res, config) {
     const filters = parseFilters(req.query);
     const options = { ...filters, ...(config.defaultOptions || {}) };
     options.scopeStatusName = config.defaultOptions && config.defaultOptions.statusName;
-    options.scopeUnassigned = Boolean(
-        config.defaultOptions && config.defaultOptions.department === 'unassigned'
-    );
-    options.requireAssignmentAction = Boolean(config.requireAssignmentAction);
-    options.excludeStatusNames = config.excludeStatusNames || [];
     options.requireAssignedDepartment = Boolean(config.requireAssignedDepartment);
 
     const lists = await lookups();
@@ -617,8 +643,7 @@ router.get('/admin', requireRole('admin'), (req, res) =>
         mode: 'admin',
         basePath: '/feedback/admin',
         pageTitle: 'All feedback',
-        intro: 'Every submission in the system. Assign each one to the department that should handle it.',
-        canAssign: true,
+        intro: 'Every submission in the system, automatically routed to the department selected by its category.',
         showDepartmentFilter: true,
         showFeedbackTypeFilter: true,
         showDateFilter: true
@@ -630,9 +655,8 @@ router.get('/pending', requireRole('admin'), (req, res) =>
         mode: 'admin',
         basePath: '/feedback/pending',
         pageTitle: 'Pending Feedback',
-        intro: 'New submissions for administrator review before department assignment.',
+        intro: 'Submissions awaiting their department\'s first review. New requests are routed automatically from their category.',
         defaultOptions: { statusName: 'Pending' },
-        canAssign: false,
         showDepartmentFilter: true,
         showFeedbackTypeFilter: true,
         showDateFilter: true
@@ -640,22 +664,11 @@ router.get('/pending', requireRole('admin'), (req, res) =>
 );
 
 router.get('/unassigned', requireRole('admin'), (req, res) =>
-    res.redirect('/feedback/assign')
+    res.redirect('/feedback/admin')
 );
 
 router.get('/assign', requireRole('admin'), (req, res) =>
-    renderList(req, res, {
-        mode: 'admin',
-        basePath: '/feedback/assign',
-        pageTitle: 'Department Assignment',
-        intro: 'Assign unassigned submissions or confirm existing assignments that are still marked Pending.',
-        requireAssignmentAction: true,
-        excludeStatusNames: ['Resolved', 'Awaiting Admin Review'],
-        canAssign: true,
-        showDepartmentFilter: false,
-        showFeedbackTypeFilter: true,
-        showDateFilter: true
-    })
+    res.redirect('/feedback/admin')
 );
 
 router.get('/in-progress', requireRole('admin'), (req, res) =>
@@ -666,7 +679,6 @@ router.get('/in-progress', requireRole('admin'), (req, res) =>
         intro: 'Submissions currently being handled by their assigned departments.',
         defaultOptions: { statusName: 'In Progress' },
         requireAssignedDepartment: true,
-        canAssign: false,
         showDepartmentFilter: true,
         showFeedbackTypeFilter: true,
         showDateFilter: true,
@@ -681,7 +693,6 @@ router.get('/review', requireRole('admin'), (req, res) =>
         pageTitle: 'Admin Review',
         intro: 'Department action reports waiting for an administrator decision.',
         defaultOptions: { statusName: 'Awaiting Admin Review' },
-        canAssign: false,
         showDepartmentFilter: false,
         showFeedbackTypeFilter: true,
         showDateFilter: true,
@@ -696,7 +707,6 @@ router.get('/resolutions', requireRole('admin'), (req, res) =>
         pageTitle: 'Resolved Feedback',
         intro: 'Feedback resolved by an administrator, including final responses.',
         defaultOptions: { statusName: 'Resolved' },
-        canAssign: false,
         showDepartmentFilter: false,
         showFeedbackTypeFilter: true,
         showDateFilter: true,
@@ -710,7 +720,6 @@ router.get('/management', requireRole('institutional_management', 'admin'), (req
         basePath: '/feedback/management',
         pageTitle: 'School overview',
         intro: 'A read-only view of every submission and where it stands.',
-        canAssign: false,
         showDepartmentFilter: true,
         showFeedbackTypeFilter: true,
         showDateFilter: true
@@ -742,7 +751,6 @@ router.get('/department-inbox', requireRole(...DEPT_ROLES), (req, res) => {
         basePath: '/feedback/department-inbox',
         pageTitle,
         intro,
-        canAssign: false,
         showDepartmentFilter: false,
         showFeedbackTypeFilter: true
     });
@@ -914,7 +922,6 @@ router.get('/my-submissions', requireLogin, (req, res) =>
         basePath: '/feedback/my-submissions',
         pageTitle: 'My submissions',
         intro: 'Feedback you sent while logged in, including anonymous submissions linked to your account.',
-        canAssign: false,
         showDepartmentFilter: false
     })
 );
@@ -925,16 +932,6 @@ router.get('/my-submissions', requireLogin, (req, res) =>
 
 function isDeptStaff(user) {
     return DEPT_ROLES.includes(user.role);
-}
-
-function ownsFeedback(user, feedback) {
-    return (
-        user.role === 'admin' ||
-        user.role === 'institutional_management' ||
-        (isDeptStaff(user) &&
-            feedback.assigned_department_id !== null &&
-            Number(feedback.assigned_department_id) === Number(user.department_id))
-    );
 }
 
 function backLinkFor(user) {
@@ -1113,7 +1110,6 @@ router.get('/view/:id', requireRole(...MANAGE_ROLES), async (req, res) => {
         statuses: lists.statuses,
         departments: lists.departments,
         canUpdate: user.role === 'admin' || isDeptStaff(user),
-        canAssign: user.role === 'admin',
         back: backLinkFor(user)
     });
 });
@@ -1185,7 +1181,7 @@ router.post('/view/:id/status', requireRole('admin', ...DEPT_ROLES), async (req,
 
         if (isDepartmentStaff) {
             const transitions = {
-                Pending: user.role === 'faculty' ? [] : ['Under Review'],
+                Pending: ['Under Review'],
                 Assigned: ['Under Review'],
                 'Under Review': ['In Progress'],
                 'In Progress': [],
@@ -1397,148 +1393,13 @@ router.post('/view/:id/review', requireRole('admin'), async (req, res) => {
     return res.redirect(`/feedback/view/${id}`);
 });
 
-// Assign (or reassign) a department. Admin only.
-router.post('/view/:id/assign', requireRole('admin'), async (req, res) => {
-    const id = parseId(req.params.id);
-    if (!id) return notFound(res);
-
-    const user = req.session.user;
-    const departmentId = parseId((req.body || {}).department_id);
-    const assignmentRemarks = String((req.body || {}).assignment_remarks || '').trim();
-    const fallback = `/feedback/view/${id}`;
-    const returnTo = safeReturn((req.body || {}).return_to, fallback);
-
-    if (!departmentId) {
-        flash(req, 'error', 'Choose a department.');
-        return res.redirect(returnTo);
-    }
-    if (assignmentRemarks.length > REMARKS_MAX) {
-        flash(req, 'error', `Assignment remarks must be ${REMARKS_MAX} characters or fewer.`);
-        return res.redirect(returnTo);
-    }
-
-    const outcome = await db.withTransaction(async (conn) => {
-        const [rows] = await conn.query(
-            `SELECT f.assigned_department_id, f.status_id, s.status_name
-             FROM feedback f
-             JOIN statuses s ON s.id = f.status_id
-             WHERE f.id = ?
-             LIMIT 1
-             FOR UPDATE`,
-            [id]
-        );
-
-        if (rows.length === 0) {
-            return { type: 'missing' };
-        }
-        if (rows[0].status_name === 'Resolved') return { type: 'closed' };
-        if (rows[0].status_name === 'Awaiting Admin Review') return { type: 'awaiting_review' };
-
-        const [departmentRows] = await conn.query(
-            'SELECT id, department_name FROM departments WHERE id = ? LIMIT 1',
-            [departmentId]
-        );
-
-        if (departmentRows.length === 0) {
-            return { type: 'invalid' };
-        }
-
-        const oldDepartmentId = rows[0].assigned_department_id;
-        const isPending = rows[0].status_name === 'Pending';
-
-        if (
-            oldDepartmentId !== null &&
-            Number(oldDepartmentId) === departmentId &&
-            !isPending
-        ) {
-            return { type: 'unchanged', name: departmentRows[0].department_name };
-        }
-
-        let pendingStatus = null;
-        let assignedStatus = null;
-
-        if (isPending) {
-            const [statusRows] = await conn.query(
-                'SELECT id, status_name FROM statuses WHERE status_name IN (?, ?)',
-                ['Pending', 'Assigned']
-            );
-            pendingStatus = statusRows.find(status => status.status_name === 'Pending');
-            assignedStatus = statusRows.find(status => status.status_name === 'Assigned');
-
-            if (!pendingStatus || !assignedStatus) {
-                throw new Error('Pending or Assigned status is missing from the statuses table.');
-            }
-        }
-
-        const [update] = await conn.query(
-            `UPDATE feedback
-             SET assigned_department_id = ?,
-                 status_id = ?
-             WHERE id = ?`,
-            [departmentId, isPending ? assignedStatus.id : rows[0].status_id, id]
-        );
-
-        if (!update.affectedRows) {
-            throw new Error('The feedback assignment did not update a record.');
-        }
-
-        if (isPending) {
-            await conn.query(
-                `INSERT INTO feedback_history
-                    (feedback_id, changed_by, old_status_id, new_status_id, remarks, visible_to_submitter)
-                 VALUES (?, ?, ?, ?, ?, 0)`,
-                [
-                    id,
-                    user.id,
-                    pendingStatus.id,
-                    assignedStatus.id,
-                    oldDepartmentId !== null && Number(oldDepartmentId) === departmentId
-                        ? assignmentRemarks || null
-                        : null
-                ]
-            );
-        }
-
-        if (oldDepartmentId === null || Number(oldDepartmentId) !== departmentId) {
-            await conn.query(
-                `INSERT INTO feedback_assignment_history
-                    (feedback_id, changed_by, old_department_id, new_department_id, remarks)
-                 VALUES (?, ?, ?, ?, ?)`,
-                [id, user.id, oldDepartmentId, departmentId, assignmentRemarks || null]
-            );
-        }
-
-        return {
-            type: isPending && oldDepartmentId !== null && Number(oldDepartmentId) === departmentId
-                ? 'confirmed'
-                : 'assigned',
-            name: departmentRows[0].department_name,
-            statusName: isPending ? 'Assigned' : rows[0].status_name
-        };
-    });
-
-    if (outcome.type === 'missing') return notFound(res);
-
-    if (outcome.type === 'closed') {
-        flash(req, 'error', 'Resolved feedback cannot be reassigned.');
-    } else if (outcome.type === 'awaiting_review') {
-        flash(req, 'error', 'A report awaiting review cannot be reassigned.');
-    } else if (outcome.type === 'invalid') {
-        flash(req, 'error', 'That department does not exist.');
-    } else if (outcome.type === 'unchanged') {
-        flash(req, 'info', `Already assigned to ${outcome.name}.`);
-    } else if (outcome.type === 'confirmed') {
-        flash(req, 'success', `Assignment to ${outcome.name} was confirmed. The feedback is now Assigned.`);
-    } else {
-        flash(req, 'success', `Assigned to ${outcome.name}.`);
-    }
-
-    if (['confirmed', 'assigned'].includes(outcome.type)) {
-        addNotificationWarning(req, await notifyFeedbackUpdate(id, outcome.statusName));
-    }
-
-    res.redirect(returnTo);
-});
+router.post('/view/:id/assign', requireRole('admin'), (req, res) =>
+    res.status(410).render('error', {
+        code: 410,
+        title: 'Automatic department routing',
+        message: 'Departments are assigned automatically from the selected category and cannot be changed manually.'
+    })
+);
 
 router.get('/attachments/:id', requireRole(...MANAGE_ROLES), async (req, res) => {
     const id = parseId(req.params.id);

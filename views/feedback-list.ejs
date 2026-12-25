@@ -61,7 +61,6 @@
             <label for="department">Department</label>
             <select class="input" id="department" name="department">
                 <option value="">All departments</option>
-                <option value="unassigned" <%= filters.department === 'unassigned' ? 'selected' : '' %>>Not assigned</option>
                 <% departments.forEach(d => { %><option value="<%= d.id %>" <%= filters.department === d.id ? 'selected' : '' %>><%= d.department_name %></option><% }) %>
             </select>
         </div>
@@ -83,13 +82,9 @@
             <a class="btn btn--primary" href="<%= basePath %>">Clear filters</a>
         <% } else { %>
             <h2>Nothing here yet</h2>
-            <% if (basePath === '/feedback/assign') { %>
-                <p class="muted">There are no unassigned submissions or Pending assignments to complete. To review or reassign other existing assignments, open <a href="/feedback/admin">All Feedback</a>.</p>
-            <% } else { %>
-                <p class="muted">
-                    <% if (mode === 'department') { %>No feedback has been assigned to your department.<% } else { %>No feedback has been submitted yet.<% } %>
-                </p>
-            <% } %>
+            <p class="muted">
+                <% if (mode === 'department') { %>No feedback has been routed to your department.<% } else { %>No feedback has been submitted yet.<% } %>
+            </p>
         <% } %>
     </section>
 <% } else { %>
@@ -127,26 +122,7 @@
                             <td><%= item.feedback_type %></td>
                             <td><%= item.category_name %></td>
                             <td><%- include('partials/status-badge', { badgeStatus: item.status_name }) %></td>
-                            <td>
-                                <% if (canAssign && !['Resolved', 'Awaiting Admin Review'].includes(item.status_name)) { %>
-                                    <form class="assign" action="/feedback/view/<%= item.id %>/assign" method="POST" data-confirm="<%= item.status_name === 'Pending' && item.assigned_department_id ? 'Confirm this existing department assignment?' : 'Assign this submission to the selected department?' %>">
-                                        <%- include('partials/csrf') %>
-                                        <input type="hidden" name="return_to" value="<%= currentUrl %>">
-                                        <label class="sr-only" for="dept-<%= item.id %>">Department for <%= item.subject %></label>
-                                        <select class="input input--sm" id="dept-<%= item.id %>" name="department_id" required>
-                                            <option value="">Not assigned</option>
-                                            <% departments.forEach(d => { %>
-                                                <option value="<%= d.id %>" <%= Number(item.assigned_department_id) === d.id ? 'selected' : '' %>><%= d.department_name %></option>
-                                            <% }) %>
-                                        </select>
-                                        <label class="sr-only" for="assignment-note-<%= item.id %>">Optional assignment remarks for <%= item.subject %></label>
-                                        <input class="input input--sm" id="assignment-note-<%= item.id %>" name="assignment_remarks" maxlength="1000" placeholder="Optional assignment note">
-                                        <button type="submit" class="btn btn--ghost btn--sm"><%= item.status_name === 'Pending' && item.assigned_department_id ? 'Confirm assignment' : 'Assign' %></button>
-                                    </form>
-                                <% } else { %>
-                                    <%= item.department_name || 'Not assigned' %>
-                                <% } %>
-                            </td>
+                            <td><%= item.department_name || 'Not assigned' %></td>
                             <td class="nowrap"><%= fmtDate(filters.statusName === 'Awaiting Admin Review' ? (item.date_forwarded || item.created_at) : (locals.showResolvedDetails ? (item.last_updated_at || item.created_at) : item.created_at), false) %></td>
                             <% if (locals.showLastUpdated) { %>
                                 <td class="nowrap"><%= fmtDate(item.last_updated_at || item.created_at, false) %></td>

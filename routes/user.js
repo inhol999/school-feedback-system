@@ -6,8 +6,85 @@ const { parseId } = require('../lib/helpers');
 const path = require('path');
 const fs = require('fs');
 const { getUploadDirectory } = require('../lib/storage');
+const { isValidEmailAddress } = require('../lib/emailValidation');
 
 const router = express.Router();
+const NOTIFICATION_PAGE_SIZE = 20;
+
+function wantsJson(req) {
+    return String(req.get('accept') || '')
+        .split(',')
+        .some(value => {
+            const mediaType = value.split(';')[0].trim().toLowerCase();
+            return mediaType === 'application/json' ||
+                (mediaType.startsWith('application/') && mediaType.endsWith('+json'));
+        });
+}
+
+async function getNotificationCounts(userId) {
+    const [[row]] = await db.query(
+        `SELECT
+            COUNT(*) AS all_count,
+            SUM(CASE WHEN read_at IS NULL THEN 1 ELSE 0 END) AS unread_count,
+            SUM(CASE WHEN read_at IS NOT NULL THEN 1 ELSE 0 END) AS read_count
+         FROM user_notifications
+         WHERE user_id = ?`,
+        [userId]
+    );
+    return {
+        all: Number(row && row.all_count) || 0,
+        unread: Number(row && row.unread_count) || 0,
+        read: Number(row && row.read_count) || 0
+    };
+}
+
+async function getNotificationPage(userId, query) {
+    const filter = ['all', 'unread', 'read'].includes(query.filter)
+        ? query.filter
+        : 'all';
+    const rawPage = Number(query.page);
+    const requestedPage = Number.isInteger(rawPage) && rawPage > 0 ? rawPage : 1;
+    const counts = await getNotificationCounts(userId);
+    const pages = Math.max(1, Math.ceil(counts[filter] / NOTIFICATION_PAGE_SIZE));
+    const page = Math.min(requestedPage, pages);
+    const [notifications] = await db.query(
+        `SELECT n.id, n.feedback_id, n.subject, n.message, n.created_at, n.read_at,
+                f.subject AS request_subject, f.reference_code,
+                COALESCE(current_status.status_name, s.status_name) AS status_name,
+                (SELECT previous_status.status_name
+                 FROM feedback_history h
+                 LEFT JOIN statuses previous_status ON previous_status.id = h.old_status_id
+                 WHERE h.feedback_id = n.feedback_id
+                   AND h.changed_at <= n.created_at
+                 ORDER BY h.changed_at DESC, h.id DESC
+                 LIMIT 1) AS previous_status
+         FROM user_notifications n
+         JOIN feedback f ON f.id = n.feedback_id AND f.submitted_by = n.user_id
+         JOIN statuses s ON s.id = f.status_id
+         LEFT JOIN LATERAL (
+             SELECT updated_status.status_name
+             FROM feedback_history h
+             JOIN statuses updated_status ON updated_status.id = h.new_status_id
+             WHERE h.feedback_id = n.feedback_id
+               AND h.changed_at <= n.created_at
+             ORDER BY h.changed_at DESC, h.id DESC
+             LIMIT 1
+         ) current_status ON TRUE
+         WHERE n.user_id = ?
+           AND (? = 'all' OR (? = 'unread' AND n.read_at IS NULL) OR (? = 'read' AND n.read_at IS NOT NULL))
+         ORDER BY n.created_at DESC, n.id DESC
+         LIMIT ? OFFSET ?`,
+        [
+            userId,
+            filter,
+            filter,
+            filter,
+            NOTIFICATION_PAGE_SIZE,
+            (page - 1) * NOTIFICATION_PAGE_SIZE
+        ]
+    );
+    return { notifications, counts, filter, page, pages };
+}
 
 router.get('/dashboard', requireRole('user'), async (req, res) => {
     const userId = req.session.user.id;
@@ -21,7 +98,7 @@ router.get('/dashboard', requireRole('user'), async (req, res) => {
     const total = Number(countRows[0] && countRows[0].total) || 0;
     const pages = Math.max(1, Math.ceil(total / perPage));
     const page = Math.min(requestedPage, pages);
-    const [[requests], [notifications]] = await Promise.all([
+    const [[requests], [notifications], [summaryRows]] = await Promise.all([
         db.query(
             `SELECT f.id, f.reference_code, f.subject, f.feedback_type, f.created_at,
                     s.status_name,
@@ -39,16 +116,44 @@ router.get('/dashboard', requireRole('user'), async (req, res) => {
             [userId, perPage, (page - 1) * perPage]
         ),
         db.query(
-            `SELECT id, feedback_id, subject, message, created_at
-             FROM user_notifications
-             WHERE user_id = ? AND read_at IS NULL
-             ORDER BY created_at DESC
+            `SELECT n.id, n.feedback_id, n.subject, n.message, n.created_at,
+                    f.subject AS request_subject, f.reference_code,
+                    COALESCE(current_status.status_name, s.status_name) AS status_name
+             FROM user_notifications n
+             JOIN feedback f ON f.id = n.feedback_id AND f.submitted_by = n.user_id
+             JOIN statuses s ON s.id = f.status_id
+             LEFT JOIN LATERAL (
+                 SELECT updated_status.status_name
+                 FROM feedback_history h
+                 JOIN statuses updated_status ON updated_status.id = h.new_status_id
+                 WHERE h.feedback_id = n.feedback_id
+                   AND h.changed_at <= n.created_at
+                 ORDER BY h.changed_at DESC, h.id DESC
+                 LIMIT 1
+             ) current_status ON TRUE
+             WHERE n.user_id = ? AND n.read_at IS NULL
+             ORDER BY n.created_at DESC, n.id DESC
              LIMIT 10`,
+            [userId]
+        ),
+        db.query(
+            `SELECT
+                COUNT(*) AS total,
+                SUM(CASE WHEN s.status_name = 'Resolved' THEN 1 ELSE 0 END) AS resolved,
+                SUM(CASE WHEN s.status_name IN ('Pending', 'Assigned', 'Under Review', 'Awaiting Admin Review', 'Returned for Further Action', 'In Progress') THEN 1 ELSE 0 END) AS active
+             FROM feedback f
+             JOIN statuses s ON s.id = f.status_id
+             WHERE f.submitted_by = ?`,
             [userId]
         )
     ]);
+    const summary = {
+        total: Number(summaryRows[0] && summaryRows[0].total) || 0,
+        active: Number(summaryRows[0] && summaryRows[0].active) || 0,
+        resolved: Number(summaryRows[0] && summaryRows[0].resolved) || 0
+    };
 
-    res.render('user-dashboard', { requests, notifications, page, pages });
+    res.render('user-dashboard', { requests, notifications, summary, page, pages });
 });
 
 router.get('/requests/:id', requireRole('user'), async (req, res) => {
@@ -116,6 +221,23 @@ router.get('/status', requireRole('user'), async (req, res) => {
     res.json({ requests });
 });
 
+router.get('/notifications', requireRole('user'), async (req, res) => {
+    const data = await getNotificationPage(req.session.user.id, req.query);
+    res.setHeader('Cache-Control', 'no-store');
+    return res.render('user-notifications', data);
+});
+
+router.get('/notifications/data', requireRole('user'), async (req, res) => {
+    const data = await getNotificationPage(req.session.user.id, req.query);
+    res.setHeader('Cache-Control', 'no-store');
+    return res.json(data);
+});
+
+router.get('/notifications/count', requireRole('user'), async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(await getNotificationCounts(req.session.user.id));
+});
+
 router.post('/notifications/:id/read', requireRole('user'), async (req, res) => {
     const id = parseId(req.params.id);
     if (id) {
@@ -125,7 +247,26 @@ router.post('/notifications/:id/read', requireRole('user'), async (req, res) => 
             [id, req.session.user.id]
         );
     }
-    res.redirect('/user/dashboard');
+    if (wantsJson(req)) {
+        res.setHeader('Cache-Control', 'no-store');
+        return res.json(await getNotificationCounts(req.session.user.id));
+    }
+    const returnTo = String((req.body && req.body.return_to) || '');
+    return res.redirect(returnTo.startsWith('/user/notifications') ? returnTo : '/user/dashboard');
+});
+
+router.post('/notifications/read-all', requireRole('user'), async (req, res) => {
+    await db.query(
+        `UPDATE user_notifications
+         SET read_at = CURRENT_TIMESTAMP
+         WHERE user_id = ? AND read_at IS NULL`,
+        [req.session.user.id]
+    );
+    if (wantsJson(req)) {
+        res.setHeader('Cache-Control', 'no-store');
+        return res.json(await getNotificationCounts(req.session.user.id));
+    }
+    return res.redirect('/user/notifications');
 });
 
 router.get('/profile', requireRole('user'), async (req, res) => {
@@ -149,7 +290,7 @@ router.post('/profile', requireRole('user'), async (req, res) => {
     if (!fullName || !email || fullName.length > 150 || email.length > 254) {
         return fail('Enter a name and a valid email address (maximum 150 and 254 characters).');
     }
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    if (!isValidEmailAddress(email)) {
         return fail('Enter a valid email address.');
     }
 

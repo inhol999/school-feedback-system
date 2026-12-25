@@ -162,15 +162,13 @@ router.get('/dashboard', requireLogin, async (req, res) => {
             const [[assignments], [updates]] = await Promise.all([
                 db.query(
                     `SELECT f.id, f.subject, f.reference_code, f.feedback_type,
-                            ah.changed_at, d.department_name
-                     FROM feedback_assignment_history ah
-                     JOIN feedback f ON f.id = ah.feedback_id
-                     JOIN departments d ON d.id = ah.new_department_id
-                     WHERE ah.new_department_id = ?
-                       AND f.assigned_department_id = ?
-                     ORDER BY ah.changed_at DESC, ah.id DESC
+                            f.created_at AS changed_at, d.department_name
+                     FROM feedback f
+                     JOIN departments d ON d.id = f.assigned_department_id
+                     WHERE f.assigned_department_id = ?
+                     ORDER BY f.created_at DESC, f.id DESC
                      LIMIT 5`,
-                    [me.department_id, me.department_id]
+                    [me.department_id]
                 ),
                 db.query(
                     `SELECT f.id, f.subject, f.reference_code, fh.changed_at,
@@ -244,7 +242,6 @@ router.get('/dashboard', requireLogin, async (req, res) => {
             underReview: countOf('Under Review'),
             inProgress: countOf('In Progress'),
             awaitingAdminReview: countOf('Awaiting Admin Review'),
-            inProgress: countOf('In Progress'),
             resolved: countOf('Resolved'),
             pending: countOf('Pending'),
             active:

@@ -1,0 +1,95 @@
+<%- include('partials/head', { title: 'Notifications' }) %>
+<%- include('partials/public-nav') %>
+<%
+%>
+<main id="main" class="container page notifications-page" data-notification-count-url="/user/notifications/count" data-filter="<%= filter %>">
+    <header class="notifications-head">
+        <div>
+            <p class="notifications-eyebrow">Your account</p>
+            <h1>Notifications</h1>
+            <p class="notifications-intro">Stay updated on the progress of your requests.</p>
+        </div>
+        <div class="notifications-head__actions">
+            <div class="notifications-unread-count" aria-live="polite">
+                <strong data-unread-count><%= counts.unread %></strong>
+                <span>unread</span>
+            </div>
+            <% if (counts.unread) { %>
+                <form action="/user/notifications/read-all" method="POST" data-notification-form data-mark-all>
+                    <%- include('partials/csrf') %>
+                    <button class="btn btn--primary" type="submit"><%- icon('check', 16) %>Mark all as read</button>
+                </form>
+            <% } %>
+        </div>
+    </header>
+    <p class="sr-only" aria-live="polite" data-notification-live></p>
+    <div class="notifications-new" data-new-notifications hidden>
+        New notifications are available. <a href="/user/notifications">Refresh notifications</a>
+    </div>
+
+    <nav class="notification-filters" aria-label="Filter notifications">
+        <% [
+            ['all', 'All', counts.all],
+            ['unread', 'Unread', counts.unread],
+            ['read', 'Read', counts.read]
+        ].forEach(([key, label, count]) => { %>
+            <a class="notification-filter<%= filter === key ? ' is-active' : '' %>"
+               href="/user/notifications?filter=<%= key %>"
+               <%= filter === key ? 'aria-current="page"' : '' %>>
+             <%= label %><span data-filter-count="<%= key %>"><%= count %></span>
+            </a>
+        <% }) %>
+    </nav>
+
+    <% if (!notifications.length) { %>
+        <section class="notification-empty card" data-notification-empty>
+            <span class="notification-empty__icon"><%- icon('inbox', 24) %></span>
+            <h2><%= filter === 'unread' ? 'You are all caught up' : filter === 'read' ? 'No read notifications yet' : 'No notifications yet' %></h2>
+            <p class="muted"><%= filter === 'unread' ? 'New request updates will appear here.' : 'When there is an update on one of your requests, you will find it here.' %></p>
+            <% if (filter !== 'all') { %><a class="btn btn--ghost" href="/user/notifications">View all notifications</a><% } %>
+        </section>
+    <% } else { %>
+        <section class="notification-center" aria-label="Your notifications">
+            <% notifications.forEach(notification => {
+                const unread = !notification.read_at;
+                const changedDescription = notification.previous_status &&
+                    notification.previous_status !== notification.status_name
+                    ? `Status changed from ${notification.previous_status} to ${notification.status_name}.`
+                    : notification.message;
+            %>
+                <article class="notification-card<%= unread ? ' is-unread' : '' %>" data-notification-card data-notification-id="<%= notification.id %>" data-unread="<%= unread ? 'true' : 'false' %>">
+                    <%- include('partials/request-status-badge', { statusName: notification.status_name, iconOnly: true }) %>
+                    <div class="notification-card__body">
+                        <div class="notification-card__title-row">
+                            <h2 class="notification-heading">Request Update: <a href="/user/requests/<%= notification.feedback_id %>"><%= notification.request_subject %></a></h2>
+                            <%- include('partials/request-status-badge', { statusName: notification.status_name }) %>
+                            <% if (unread) { %><span class="notification-unread-label"><span></span>Unread</span><% } %>
+                        </div>
+                        <p class="notification-reference">Ref. <%= formatRef(notification.reference_code) %></p>
+                        <p class="notification-message"><%= changedDescription %></p>
+                        <div class="notification-meta">
+                            <time datetime="<%= new Date(notification.created_at).toISOString() %>"><%= fmtDate(notification.created_at) %></time>
+                        </div>
+                    </div>
+                    <% if (unread) { %>
+                        <form class="notification-card__action" action="/user/notifications/<%= notification.id %>/read" method="POST" data-notification-form>
+                            <%- include('partials/csrf') %>
+                            <input type="hidden" name="return_to" value="/user/notifications?filter=<%= filter %>&page=<%= page %>">
+                            <button class="btn btn--ghost btn--sm" type="submit"><%- icon('check', 15) %>Mark as Read</button>
+                        </form>
+                    <% } %>
+                </article>
+            <% }) %>
+        </section>
+        <% if (pages > 1) { %>
+            <nav class="pager notifications-pager" aria-label="Notification pages">
+                <% if (page > 1) { %><a class="btn btn--ghost btn--sm" href="/user/notifications?filter=<%= filter %>&page=<%= page - 1 %>">Previous</a><% } %>
+                <span class="pager__info">Page <%= page %> of <%= pages %></span>
+                <% if (page < pages) { %><a class="btn btn--ghost btn--sm" href="/user/notifications?filter=<%= filter %>&page=<%= page + 1 %>">Next</a><% } %>
+            </nav>
+        <% } %>
+    <% } %>
+</main>
+<script src="/js/user-notifications.js" defer></script>
+<%- include('partials/public-footer') %>
+<%- include('partials/foot') %>

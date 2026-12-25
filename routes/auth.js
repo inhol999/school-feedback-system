@@ -70,7 +70,7 @@ function readStaffForm(body, { requirePassword = false } = {}) {
         return { error: 'Name or email is too long.', values };
     }
 
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    if (!isValidEmailAddress(email)) {
         return { error: 'Enter a valid email address.', values };
     }
 
@@ -529,7 +529,7 @@ router.post('/verify/resend', async (req, res) => {
 });
 
 // Log out (support both direct browser access and forms)
-router.get('/logout', (req, res) => {
+function logout(req, res) {
     req.session.destroy((err) => {
         if (err) {
             console.error(err);
@@ -538,18 +538,10 @@ router.get('/logout', (req, res) => {
         res.clearCookie('school_feedback.sid');
         res.redirect('/auth/login');
     });
-});
+}
 
-router.post('/logout', (req, res) => {
-    req.session.destroy((err) => {
-        if (err) {
-            console.error(err);
-        }
-
-        res.clearCookie('school_feedback.sid');
-        res.redirect('/auth/login');
-    });
-});
+router.get('/logout', logout);
+router.post('/logout', logout);
 
 // ---- Staff account management (admin only) ----
 

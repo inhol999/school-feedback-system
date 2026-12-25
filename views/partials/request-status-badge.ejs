@@ -1,0 +1,28 @@
+<%
+    const normalizeRequestStatus = value => String(value || '')
+        .trim()
+        .toLowerCase()
+        .replace(/[\s_]+/g, '-')
+        .replace(/[^a-z0-9-]/g, '')
+        .replace(/-+/g, '-');
+    const requestStatusVisuals = {
+        'awaiting-admin-review': ['status-awaiting-review', 'inbox'],
+        'under-review': ['status-under-review', 'eye'],
+        'in-progress': ['status-in-progress', 'chart'],
+        'returned-for-further-action': ['status-returned', 'alert'],
+        approved: ['status-approved', 'check'],
+        rejected: ['status-rejected', 'alert'],
+        completed: ['status-completed', 'check'],
+        resolved: ['status-completed', 'check'],
+        pending: ['status-pending', 'inbox'],
+        assigned: ['status-pending', 'inbox']
+    };
+    const requestStatus = String(statusName || 'Unknown');
+    const requestStatusVisual = requestStatusVisuals[normalizeRequestStatus(requestStatus)] || ['status-pending', 'inbox'];
+    const showStatusIconOnly = typeof iconOnly !== 'undefined' && iconOnly;
+%>
+<% if (showStatusIconOnly) { %>
+    <span class="notification-card__icon request-status-icon <%= requestStatusVisual[0] %>" aria-hidden="true"><%- icon(requestStatusVisual[1], 20) %></span>
+<% } else { %>
+    <span class="request-status-badge <%= requestStatusVisual[0] %>"><%- icon(requestStatusVisual[1], 14) %><%= requestStatus %></span>
+<% } %>

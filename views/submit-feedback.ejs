@@ -47,6 +47,7 @@
                     <option value="<%= category.id %>" <%= String(values.category_id) === String(category.id) ? 'selected' : '' %>><%= category.category_name %></option>
                 <% }) %>
             </select>
+            <p class="hint">Your request will be routed automatically to the department responsible for this category.</p>
         </div>
 
         <div class="field">

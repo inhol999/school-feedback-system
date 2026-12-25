@@ -8,6 +8,7 @@
             <% if (me) { %>
                 <% if (me.role === 'user') { %>
                     <a class="btn btn--primary btn--sm" href="/user/dashboard">My dashboard</a>
+                    <a class="btn btn--ghost btn--sm" href="/user/notifications"<%- here.startsWith('/user/notifications') ? ' aria-current="page"' : '' %>>Notifications</a>
                     <a class="btn btn--ghost btn--sm" href="/user/profile">Profile</a>
                 <% } else { %>
                     <a class="btn btn--primary btn--sm" href="/staff/dashboard">Staff dashboard</a>

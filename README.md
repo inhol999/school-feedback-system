@@ -1,6 +1,6 @@
 # School Feedback and Suggestion System
 
-A responsive request and feedback portal built with Node.js, Express, EJS, and PostgreSQL. Registered users can submit requests, attach evidence, and track updates. School staff and administrators retain their department assignment, review, and reporting workflows.
+A responsive request and feedback portal built with Node.js, Express, EJS, and PostgreSQL. Registered users can submit requests, attach evidence, and track updates. Requests are automatically routed to the responsible department based on their selected category.
 
 ## Features
 
@@ -10,7 +10,8 @@ A responsive request and feedback portal built with Node.js, Express, EJS, and P
 - Request attachments (PDF, PNG, JPEG, WebP, TXT, DOCX; maximum five files, 8 MB each)
 - Private attachment downloads with account/department authorization
 - Email confirmations and status notifications through Gmail SMTP
-- Role-based staff dashboard, department inboxes, request review, assignment, account management, and reporting
+- Category-based department routing, role-scoped inboxes, request review, account management, and reporting
+- Email notifications to active department administrators when a request is routed
 - PostgreSQL schema migrations, indexes, constraints, persistent sessions, and login throttling
 
 ## Requirements
@@ -79,6 +80,34 @@ A responsive request and feedback portal built with Node.js, Express, EJS, and P
    ```
 
    Open `http://localhost:3000`.
+
+## Test accounts
+
+This repository does not contain bundled test-account usernames or passwords. Account passwords are bcrypt hashes and cannot be recovered from the database. Create test accounts through the application's administrator interface or use the account-management scripts:
+
+- Test administrator configured in the database:
+  - Username: `admin@school.edu`
+  - Password: not available in the repository; set one with `npm run set-password -- admin@school.edu`
+- Create an administrator: `npm run create-admin -- <email> "<full name>"`
+- Create staff accounts through `/auth/create-staff` after signing in as an administrator
+- Change an existing account password: `npm run set-password -- <email>`
+
+Test credentials are environment-specific and should be kept out of source control. Do not use a production account password for local or preview testing.
+
+## Category routing
+
+The routing migration uses the categories and departments already seeded by the application:
+
+| Category | Automatically assigned department |
+|---|---|
+| Academic | Academic Department |
+| Facilities | Facilities Department |
+| Internet and Technology | IT Department |
+| Teaching | Academic Department |
+| Student Services | Student Services |
+| Other | Administration |
+
+The Guidance Office remains an existing department, but no current category is named for it. Add a category and its explicit mapping in both PostgreSQL migrations and `lib/categoryRouting.js` before routing requests there. The database stores this relationship, backfills existing requests, and enforces that a request's department always matches its category.
 
 ## Migrate data from MySQL
 

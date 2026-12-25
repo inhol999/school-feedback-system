@@ -109,16 +109,16 @@ app.get('/', async (req, res) => {
     let categories = [];
 
     try {
-        const [totals] = await db.query(
-            `SELECT
-                COUNT(f.id) AS total,
-                SUM(CASE WHEN s.status_name = 'Resolved' THEN 1 ELSE 0 END) AS resolved
-             FROM feedback f
-             JOIN statuses s ON f.status_id = s.id`
-        );
-        const [cats] = await db.query(
-            'SELECT category_name FROM categories ORDER BY id ASC'
-        );
+        const [[totals], [cats]] = await Promise.all([
+            db.query(
+                `SELECT
+                    COUNT(f.id) AS total,
+                    SUM(CASE WHEN s.status_name = 'Resolved' THEN 1 ELSE 0 END) AS resolved
+                 FROM feedback f
+                 JOIN statuses s ON f.status_id = s.id`
+            ),
+            db.query('SELECT category_name FROM categories ORDER BY id ASC')
+        ]);
 
         stats = {
             total: Number(totals[0].total) || 0,

@@ -13,20 +13,45 @@
     </div>
     <%- include('partials/flash') %>
 
+    <section class="dashboard-summary" aria-label="Request summary">
+        <div class="dashboard-summary__item">
+            <span class="dashboard-summary__label">All requests</span>
+            <strong><%= summary.total %></strong>
+        </div>
+        <div class="dashboard-summary__item">
+            <span class="dashboard-summary__label">In progress</span>
+            <strong><%= summary.active %></strong>
+        </div>
+        <div class="dashboard-summary__item dashboard-summary__item--resolved">
+            <span class="dashboard-summary__label">Resolved</span>
+            <strong><%= summary.resolved %></strong>
+        </div>
+    </section>
+
     <% if (notifications.length) { %>
         <section class="card user-notifications" aria-labelledby="notifications-title">
-            <h2 id="notifications-title">Request updates</h2>
+            <header class="card__head">
+                <h2 id="notifications-title">Request updates</h2>
+                <a href="/user/notifications">View all notifications</a>
+            </header>
             <ul class="notification-list">
                 <% notifications.forEach(notification => { %>
-                    <li>
-                        <div>
-                            <strong><%= notification.subject %></strong>
-                            <p><%= notification.message %></p>
-                            <small class="muted"><%= fmtDate(notification.created_at) %></small>
+                    <li class="notification-card is-unread dashboard-request-update" data-dashboard-notification>
+                        <%- include('partials/request-status-badge', { statusName: notification.status_name, iconOnly: true }) %>
+                        <div class="notification-card__body">
+                            <div class="notification-card__title-row">
+                                <h2 class="notification-heading" title="Request Update: <%= notification.request_subject %>">Request Update: <a href="/user/requests/<%= notification.feedback_id %>"><%= notification.request_subject %></a></h2>
+                                <%- include('partials/request-status-badge', { statusName: notification.status_name }) %>
+                                <span class="notification-unread-label"><span></span>Unread</span>
+                            </div>
+                            <p class="notification-reference">Ref. <%= formatRef(notification.reference_code) %></p>
+                            <p class="notification-message"><%= notification.message %></p>
+                            <div class="notification-meta"><time datetime="<%= new Date(notification.created_at).toISOString() %>"><%= fmtDate(notification.created_at) %></time></div>
                         </div>
-                        <form action="/user/notifications/<%= notification.id %>/read" method="POST">
+                        <form class="notification-card__action" action="/user/notifications/<%= notification.id %>/read" method="POST">
                             <%- include('partials/csrf') %>
-                            <button class="btn btn--ghost btn--sm" type="submit">Mark read</button>
+                            <input type="hidden" name="return_to" value="/user/dashboard">
+                            <button class="btn btn--ghost btn--sm" type="submit"><%- icon('check', 15) %>Mark as Read</button>
                         </form>
                     </li>
                 <% }) %>
@@ -49,14 +74,14 @@
                     <tbody>
                         <% requests.forEach(item => { %>
                             <tr data-request-row data-request-id="<%= item.id %>" data-status="<%= item.status_name %>">
-                                <td>
+                                <td data-label="Request">
                                     <a class="row-link" href="/user/requests/<%= item.id %>"><%= item.subject %></a>
                                     <span class="sub">Tracking <%= formatRef(item.reference_code) %></span>
                                     <span class="sub"><%= item.attachment_count %> attachment(s)</span>
                                 </td>
-                                <td data-request-status><%- include('partials/status-badge', { badgeStatus: item.status_name }) %></td>
-                                <td class="nowrap" data-request-updated><%= fmtDate(item.last_updated_at) %></td>
-                                <td><a class="btn btn--ghost btn--sm" href="/feedback/track?code=<%= item.reference_code %>">Track</a></td>
+                                <td data-label="Status" data-request-status><%- include('partials/status-badge', { badgeStatus: item.status_name }) %></td>
+                                <td data-label="Last updated" class="nowrap" data-request-updated><%= fmtDate(item.last_updated_at) %></td>
+                                <td data-label="Action"><a class="btn btn--ghost btn--sm" href="/feedback/track?code=<%= item.reference_code %>">Track</a></td>
                             </tr>
                         <% }) %>
                     </tbody>

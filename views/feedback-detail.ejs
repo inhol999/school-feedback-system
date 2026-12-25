@@ -88,7 +88,7 @@
                                     ];
                                 } else if (!isAdmin) {
                                     const transitions = {
-                                        Pending: user.role === 'faculty' ? [] : ['Under Review'],
+                                        Pending: ['Under Review'],
                                         Assigned: ['Under Review'],
                                         'Under Review': ['Under Review', 'In Progress'],
                                         'In Progress': ['In Progress'],
@@ -157,29 +157,6 @@
                     </div>
                     <button type="submit" name="decision" value="resolve" class="btn btn--primary btn--block" data-loading-text="Approving...">Approve &amp; Resolve</button>
                     <button type="submit" name="decision" value="return" class="btn btn--ghost btn--block" formnovalidate data-confirm="Return this report to the department for further action?" data-loading-text="Returning...">Return for Further Action</button>
-                </form>
-            </section>
-        <% } %>
-
-        <% if (canAssign && !['Resolved', 'Awaiting Admin Review'].includes(feedback.status_name)) { %>
-            <section class="card">
-                <h2>Assign department</h2>
-                <form class="form" action="/feedback/view/<%= feedback.id %>/assign" method="POST" data-confirm="Assign this submission to the selected department?">
-                    <%- include('partials/csrf') %>
-                    <div class="field">
-                        <label for="department_id">Department</label>
-                        <select class="input" id="department_id" name="department_id" required>
-                            <option value="">Choose a department</option>
-                            <% departments.forEach(d => { %>
-                                <option value="<%= d.id %>" <%= Number(feedback.assigned_department_id) === d.id ? 'selected' : '' %>><%= d.department_name %></option>
-                            <% }) %>
-                        </select>
-                    </div>
-                    <div class="field">
-                        <label for="assignment_remarks">Assignment remarks <span class="optional">(optional, staff-only)</span></label>
-                        <textarea class="input" id="assignment_remarks" name="assignment_remarks" rows="3" maxlength="1000" placeholder="Add routing instructions for the department."></textarea>
-                    </div>
-                    <button type="submit" class="btn btn--ghost btn--block" data-loading-text="Assigning...">Assign</button>
                 </form>
             </section>
         <% } %>

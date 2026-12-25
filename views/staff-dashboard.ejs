@@ -11,8 +11,8 @@
     </div>
 
     <% if (user.role === 'admin') { %>
-        <a class="btn btn--primary" href="/feedback/assign">
-            <%- icon('users', 16) %>Department Assignment
+        <a class="btn btn--primary" href="/feedback/admin">
+            <%- icon('inbox', 16) %>View all feedback
         </a>
     <% } else if (DEPT_ROLES.includes(user.role)) { %>
         <a class="btn btn--primary" href="/feedback/department-inbox">
