@@ -528,8 +528,14 @@ router.post('/verify/resend', async (req, res) => {
     });
 });
 
+<<<<<<< HEAD
 // Log out (support both direct browser access and forms)
 function logout(req, res) {
+=======
+// Log out only through the POST form (with its CSRF token), so another
+// site cannot sign users out with a plain link or image tag.
+router.post('/logout', (req, res) => {
+>>>>>>> 05a33778b3c40926902906274babc25579081d42
     req.session.destroy((err) => {
         if (err) {
             console.error(err);
@@ -538,10 +544,14 @@ function logout(req, res) {
         res.clearCookie('school_feedback.sid');
         res.redirect('/auth/login');
     });
+<<<<<<< HEAD
 }
 
 router.get('/logout', logout);
 router.post('/logout', logout);
+=======
+});
+>>>>>>> 05a33778b3c40926902906274babc25579081d42
 
 // ---- Staff account management (admin only) ----
 
