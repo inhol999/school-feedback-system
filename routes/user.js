@@ -274,7 +274,7 @@ router.get('/profile', requireRole('user'), async (req, res) => {
         'SELECT full_name, email, created_at FROM users WHERE id = ? LIMIT 1',
         [req.session.user.id]
     );
-    if (!profiles.length) return res.redirect('/auth/logout');
+    if (!profiles.length) return res.redirect('/auth/login');
     res.render('user-profile', { profile: profiles[0], error: null, success: null });
 });
 
@@ -322,7 +322,7 @@ router.post('/profile/password', requireRole('user'), async (req, res) => {
         'SELECT full_name, email, created_at, password_hash FROM users WHERE id = ? AND role = ? LIMIT 1',
         [req.session.user.id, 'user']
     );
-    if (!profiles.length) return res.redirect('/auth/logout');
+    if (!profiles.length) return res.redirect('/auth/login');
     const profile = profiles[0];
     let error = null;
     if (!currentPassword || !newPassword || !confirmPassword) {

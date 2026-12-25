@@ -1,14 +1,9 @@
 # School Feedback and Suggestion System
 
-<<<<<<< HEAD
-A responsive request and feedback portal built with Node.js, Express, EJS, and PostgreSQL. Registered users can submit requests, attach evidence, and track updates. Requests are automatically routed to the responsible department based on their selected category.
-=======
-A web portal where CSPC students and teachers submit feedback, concerns, and suggestions, attach evidence, and follow each submission from **Pending** to **Resolved**. School staff receive the submissions in department inboxes, act on them, and report back to an administrator, who assigns, reviews, and closes them.
->>>>>>> 05a33778b3c40926902906274babc25579081d42
+A responsive request and feedback portal built with Node.js, Express, EJS, and PostgreSQL. CSPC students and teachers can submit feedback, concerns, and suggestions, attach evidence, and track updates. Requests are automatically routed to the responsible department based on their selected category. Department staff act on submissions and report back to administrators, who assign, review, and close them.
 
 **Who uses it**
 
-<<<<<<< HEAD
 - CSPC-only user registration with email verification, secure login/logout, profile and password management
 - User dashboard with request history, tracking numbers, notifications, and status polling
 - Anonymous requests accept any valid email, collect no name, and receive separate tracking and reference numbers
@@ -18,7 +13,7 @@ A web portal where CSPC students and teachers submit feedback, concerns, and sug
 - Category-based department routing, role-scoped inboxes, request review, account management, and reporting
 - Email notifications to active department administrators when a request is routed
 - PostgreSQL schema migrations, indexes, constraints, persistent sessions, and login throttling
-=======
+
 | User | What they do |
 |---|---|
 | Registered user (student or teacher, `@my.cspc.edu.ph`) | Submits feedback, attaches files, tracks status, receives notifications |
@@ -26,7 +21,6 @@ A web portal where CSPC students and teachers submit feedback, concerns, and sug
 | Department staff (IT, Guidance, Student Services, Administrative, Department Head, Faculty) | Works on feedback assigned to their department and reports the action taken |
 | Administrator | Assigns feedback to departments, reviews staff reports, resolves or returns feedback, manages accounts |
 | Institutional management | Views the school-wide overview and reports |
->>>>>>> 05a33778b3c40926902906274babc25579081d42
 
 **Team ReneeGan — BSIT 3E**
 
@@ -133,7 +127,8 @@ You need: **Node.js 20 or later**, **Git**, a **PostgreSQL database** (a free Su
 
    The terminal shows `Server running at http://localhost:3000` and `Connected to PostgreSQL database.`
 
-<<<<<<< HEAD
+10. Open http://localhost:3000/health and confirm it returns `{"status":"ok"}`. Then open http://localhost:3000/auth/login and sign in with the administrator created in step 8.
+
 ## Test accounts
 
 This repository does not contain bundled test-account usernames or passwords. Account passwords are bcrypt hashes and cannot be recovered from the database. Create test accounts through the application's administrator interface or use the account-management scripts:
@@ -161,11 +156,6 @@ The routing migration uses the categories and departments already seeded by the 
 | Other | Administration |
 
 The Guidance Office remains an existing department, but no current category is named for it. Add a category and its explicit mapping in both PostgreSQL migrations and `lib/categoryRouting.js` before routing requests there. The database stores this relationship, backfills existing requests, and enforces that a request's department always matches its category.
-
-## Migrate data from MySQL
-=======
-10. Open http://localhost:3000/health (shows `{"status":"ok"}`), then http://localhost:3000/auth/login and log in with the administrator from step 8.
->>>>>>> 05a33778b3c40926902906274babc25579081d42
 
 Stop the server with **Ctrl + C**. After any change to `.env`, stop and start the server again.
 
